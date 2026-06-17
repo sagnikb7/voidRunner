@@ -4,152 +4,134 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-A web-based third-person flight simulator with procedural infinite terrain, dynamic biomes, and realistic flight physics. Built with React, Three.js, and TypeScript using Vite.
+VOIDRUNNER is a web-based third-person flight simulator with procedural infinite terrain, dynamic biomes, and momentum-based flight physics. Built with React 18, Three.js, and TypeScript using Vite.
 
 ## Commands
 
-- **Development**: `npm run dev` - Start dev server with hot reload
-- **Build**: `npm run build` - TypeScript compile + Vite production build
-- **Preview**: `npm run preview` - Preview production build locally
+- **Development**: `npm run dev` — start dev server with hot reload
+- **Build**: `npm run build` — TypeScript compile + Vite production build
+- **Preview**: `npm run preview` — preview production build locally
+
+(The lockfile is `pnpm-lock.yaml`; `pnpm` also works.)
 
 ## Architecture
 
 ### Core Engine Classes (src/engine/)
 
-The game engine is separated into distinct, single-responsibility modules:
+The game engine is split into single-responsibility modules:
 
-**GameEngine.ts** - Main game loop and orchestration
+**GameEngine.ts** — Main game loop and orchestration
 - Owns the Three.js scene, camera, renderer, and post-processing (bloom)
-- Manages game state (health, fuel, points, crash detection)
-- Coordinates between ShipController and TerrainManager
-- Handles collision detection and particle effects
-- Implements altitude warnings and guardrails
-- Optional day/night cycle with dynamic lighting
+- Manages game state (fuel, points, crash detection) and altitude guardrails
+- Coordinates ShipController, TerrainManager, PlasmaRechargerManager, LightingManager
+- Builds background visuals (starfield, horizon glow, galactic band, nebulae, planets) and particle/speed-line effects
+- Exposes `dispose()` — MUST be called when a session ends (see Lifecycle below)
 
-**ShipController.ts** - Ship physics and controls
-- 360-degree free-roam flight model with quaternion-based rotations
-- Keyboard input handling (WASD/Arrows for pitch/roll, QE for yaw)
-- Dynamic speed system: diving increases speed (gravity), climbing decreases it
-- Agility scaling: controls stiffen at high speeds
-- Natural nose-down tendency requiring active piloting
-- Engine glow intensity tied to W key (throttle up)
+**ShipController.ts** — Ship physics and controls
+- 360° free-roam flight using incremental **quaternion** rotations (never Euler)
+- Keyboard input (WASD/Arrows for pitch/roll, Q/E for yaw)
+- Momentum-based controls: torque → angular velocity → damping
+- Dynamic speed: diving accelerates, climbing decelerates; W adds throttle
+- Agility scaling: controls stiffen at high speed; natural nose-dip requires active piloting
+- Independent left/right thruster glow with yaw differential
 
-**TerrainManager.ts** - Procedural terrain generation
-- Chunk-based infinite terrain using simplex noise
-- Multi-octave Fractal Brownian Motion (FBM) for varied elevation
-- Four terrain types: FLAT, HILLS, MOUNTAINS (ridged peaks), GORGES
-- Biome transitions based on 2D radial distance from origin
-- Spawns obstacles (asteroids) and terrain features (rocks, craters)
-- Manages chunk loading/unloading based on player position
+**TerrainManager.ts** — Procedural terrain generation
+- Chunk-based infinite terrain using simplex noise + multi-octave FBM
+- Terrain types: FLAT, HILLS, MOUNTAINS (ridged), GORGES, CANYON (navigable gorge)
+- Distance-based biome sequencing with smooth fog/colour/sun-intensity transitions
+- Scatters rocks (FLAT/HILLS) and craters (FLAT, deterministic)
+- Drives the sun-intensity random walk and terrain-colour shade-hop on biome change
 
-**PlasmaRecharger.ts** - Fuel replenishment system (replaced fuel cells)
-- Spawns plasma recharger stations on terrain with visible beam cones
-- Proximity-based collection: fly through the beam to replenish fuel
-- Auto-expires after 30 seconds if uncollected
-- Ship glow effect on collection
+**LightingManager.ts** — Owns all scene lights
+- Primary directional sun (+ shadow map); intensity is driven externally by TerrainManager's random walk
+- Preset-based fill / ambient / hemisphere rig (one of presets A–F via `lightConfig.activePreset`)
+- Optional secondary "backlight" sun
 
-**ShipModel.ts** - Procedural ship geometry
-- Parametric ship mesh built from hex cross-section fuselage, swept wings, and engine nacelles
-- Shape parameters at top of file control dimensions without touching geometry code
-- Supports skin/accent color customization via material properties
+**PlasmaRecharger.ts** — Fuel replenishment system
+- `PlasmaRechargerManager` keeps exactly one active recharger ahead of the ship
+- Beam stations with a custom shimmer shader; fly through the beam to refuel
+- Fuel scales with proximity; difficulty ramp angles spawns off-course over time
+- Auto-expires after a timeout if uncollected
 
-**MusicManager.ts** - Background music with crossfade
-- Two-track system with seamless crossfade transitions
-- Tracks stored in `/music/` directory
+**ShipModel.ts** — Procedural ship geometry
+- Parametric mesh (hex fuselage, swept wings, engine nacelles); shape params at top of file
+- Skin/accent colour customization via material properties
 
-**PersistenceService.ts** - User data and localStorage
-- Multi-user system stored in localStorage
-- Tracks total points, upgrades (fuel efficiency, max health), and ship skins
-- Session management (login/logout)
+**MusicManager.ts** — Two-track background music with crossfade (tracks in `/music/`)
+
+**PersistenceService.ts** — Multi-user data in localStorage (points, upgrades, ship skins, sessions)
+
+### Configuration (src/engine/)
+
+Config is layered — **edit these, not hardcoded values in engine classes**:
+
+- **masterConfig.ts** — top-level tunables (health, fuel, speed, ship controls, camera, plasma, altitude, visuals, crash, motion, timing, upgrades). Imports and merges the two module configs below.
+- **ModuleConfigs/terrainConfig.ts** — all terrain generation (chunks, per-biome noise `params`, FBM octaves, biome segment lengths, rocks, craters, canyon shape, colour palettes + shade-hop).
+- **ModuleConfigs/lightConfig.ts** — sun, secondary sun, sun-intensity random walk, lighting presets A–F.
+- **constants.ts** — `BIOMES` array (name, fog, terrainType) + merges `masterConfig` into the exported `CONFIG` (adds derived THREE.Vector3 camera offsets).
 
 ### React Layer (src/)
 
-**App.tsx** - Game UI and state management
-- Four states: login, menu, shop, playing, gameOver
-- HUD rendering (health, fuel, speed, altitude, warnings)
-- Shop/hangar for purchasing upgrades and changing skins
-- Manages game engine lifecycle in `useEffect`
+**App.tsx** — Game UI and state (`menu` | `shop` | `playing` | `gameOver`), HUD, hangar/shop, pause overlay. Owns the GameEngine lifecycle in a `useEffect` keyed on `gameState`.
 
-**ShipPreview.tsx** - 3D ship preview component for the shop/hangar UI
-- Renders an interactive ShipModel in a standalone Three.js scene
-- Supports mouse-drag rotation
+**components/ShipPreview.tsx** — Standalone 3D ship preview for the hangar (mouse-drag rotation).
 
-### Configuration
+**styles/** — Modular CSS (base, hud, menu, login, hangar, pause).
 
-**constants.ts** - Core constants and biome definitions
-- Biome array with fog color, sun color/intensity, terrain type
-- Speed, gravity, and camera constants
-- Merges with gameConfig.json
+## Engine Lifecycle (important)
 
-**gameConfig.json** - Tunable gameplay parameters
-- Health, fuel, drain rates, replenish amounts
-- Chunk and collision parameters
-- Day/night cycle toggle
+`App.tsx` creates a new `GameEngine` each time the player enters `playing`, and the `useEffect` cleanup calls `engine.dispose()`. `dispose()` removes window listeners (resize, ship keydown/keyup), disposes all geometries/materials/textures, releases the WebGL context (`forceContextLoss`), and removes the canvas. **Do not skip teardown** — without it each session leaks a WebGL context (the browser kills the canvas after ~16) plus GPU memory.
 
 ## Flight Physics Model
 
-The ship uses **incremental quaternion rotations**, not Euler angles:
-- Pitch (W/S): rotates around local X-axis
-- Roll (A/D): rotates around local Z-axis
-- Yaw (Q/E): rudder + banking-induced yaw from roll
+Incremental quaternion rotations, never Euler:
+- Pitch (W/S): local X-axis · Roll (A/D): local Z-axis · Yaw (Q/E): rudder + banking-induced yaw from roll
 
-Speed is affected by:
-- **Gravity**: Diving → speed up, climbing → speed down
-- **Throttle**: W key adds thrust boost during climbs
-- **Drag**: Natural tendency toward cruise speed
-
-Control response degrades at extreme speeds via `speedFactor` calculation.
+Speed: diving → speed up (gravity), climbing → speed down, W → throttle boost, drag → toward cruise when level. Control authority degrades at high speed via `speedFactor`.
 
 ## Terrain Generation
 
-Uses **distance-based biome blending**:
+Distance-based biome blending:
 ```
-distance = sqrt(x² + z²)
-biomeIndex = floor(distance / biomeDist)
-transition = (distance % biomeDist) / biomeDist
+distance   = sqrt(x² + z²)
+{idx, transition} = getBiomeAtDist(distance)   // binary search on cumulative segment lengths
+height     = lerp(sampleBiomeHeight(b1), sampleBiomeHeight(b2), transition) - craterDepression
 ```
-
-Height is calculated by:
-1. Sample noise for current and next biome
-2. Apply terrain-specific transformations (ridging for mountains, power curve for gorges)
-3. Lerp between the two based on transition value
-4. Scale by amplitude and add offset
-
-Terrain color is **randomized** on each biome change (not predetermined).
+Each biome type applies its own noise profile (ridging for mountains, power curve for gorges, floor↔wall lerp for canyon). Terrain tint is chosen from a palette and "hops" along a shade range on each biome change. See **GAMEMECHANICS.md** for the full algorithms.
 
 ## Key Patterns
 
 ### Adding New Controls
-Controls are handled in `ShipController.update()`. Input is converted to -1/0/1 values, then multiplied by speed constants and applied as quaternion rotations.
+Handled in `ShipController.update()`. Input → -1/0/1, multiplied by torque constants from `CONFIG.shipControls`, applied as quaternion rotations.
 
 ### Modifying Biomes
-Edit `BIOMES` array in `constants.ts`. Each biome needs:
-- `name`: Display name
-- `fog`: Hex color for fog
-- `terrainType`: One of 'FLAT' | 'HILLS' | 'MOUNTAINS' | 'GORGES'
-- `sunColor`: Hex color for directional light
-- `sunIntensity`: Number (typically 0.5-1.5)
+Edit the `BIOMES` array in `constants.ts`. Each entry needs only:
+- `name` — display name
+- `fog` — hex fog colour
+- `terrainType` — `'FLAT' | 'HILLS' | 'MOUNTAINS' | 'GORGES' | 'CANYON'`
 
-Terrain parameters for each type are in `TERRAIN_PARAMS` in `TerrainManager.ts`.
+Sun **colour** is fixed in `ModuleConfigs/lightConfig.ts` (not per-biome); sun **intensity** drifts via the random walk in `TerrainManager`. Per-type terrain noise lives in `CONFIG.terrain.params` (`terrainConfig.ts`).
 
 ### Adding Collectibles/Obstacles
-- Obstacles: Spawned in `TerrainManager.createChunk()`, added to `this.obstacles[]`, checked in `GameEngine.checkCollisions()`
-- Fuel replenishment: Managed by `PlasmaRechargerManager` in `PlasmaRecharger.ts`. Rechargers are spawned/updated via the manager and collected by proximity in `GameEngine`
+- Obstacles/decorations: spawned in `TerrainManager.buildChunk()`.
+- Fuel: managed by `PlasmaRechargerManager` in `PlasmaRecharger.ts`; collected by proximity in `GameEngine`.
 
 ### Upgrades
-Upgrade costs are defined in `App.tsx` as `UPGRADE_COSTS` array.
-Effects are applied in:
-- `GameEngine` constructor: maxHealth, fuelDrainRate calculations
-- `ShipController` constructor: skin color passed to ship mesh creation
+Costs in `CONFIG.upgrades.costs` (surfaced as `UPGRADE_COSTS` in `App.tsx`). Effects applied in the `GameEngine` constructor (maxHealth, fuelDrainRate) and `ShipController` constructor (skin/accent colour).
+
+## Known Gaps
+
+- **Hull/health is not wired**: `GameEngine.health` is never reduced, so the HUD hull bar is currently hidden (see `App.tsx`). Re-enable it alongside the planned hull-damage feature (TODO.md: "cosmic mines").
 
 ## Git Conventions
 
-- Use **conventional commit** messages (e.g. `feat:`, `fix:`, `refactor:`, `docs:`, `chore:`).
+- Use **conventional commit** messages (`feat:`, `fix:`, `refactor:`, `docs:`, `chore:`).
 - Do **not** add a Co-Authored-By trailer.
 
 ## Important Constraints
 
-- **Never use Euler angles** - The ship's rotation is managed via quaternions. Using Euler will break the free-roam flight model.
-- **Chunk system is critical** - Do not load all terrain at once. The render distance is limited to prevent performance issues.
-- **Biomes are purely visual** - They do not affect speed, gravity, or scoring. Distance-based scoring was removed to keep gameplay consistent.
-- **Flight controls reversed** - A key steers left (roll -1), D steers right (roll +1). This was intentionally corrected from the original inverted controls.
+- **Never use Euler angles** for ship rotation — quaternions only, or the free-roam flight model breaks.
+- **Chunk system is critical** — never load all terrain at once; render distance is capped for performance.
+- **Biomes are purely visual** — they do not affect speed, gravity, or scoring.
+- **Flight controls**: A rolls left (roll -1), D rolls right (roll +1).
+- **Always tear down the engine** via `dispose()` when leaving `playing`.

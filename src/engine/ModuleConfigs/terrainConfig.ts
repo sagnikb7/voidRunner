@@ -11,7 +11,7 @@
 const terrainConfig = {
 
   chunkSize: 200,  // world-units per terrain tile
-  chunkRes: 32,    // vertex resolution per chunk (32×32 grid) — lower = more low-poly, fewer triangles
+  chunkRes: 16,    // vertex resolution per chunk (32×32 grid) — lower = more low-poly, fewer triangles
   renderDist: 3,   // chunks loaded in each direction from player
   baseHeight: -45, // global height offset (shifts entire terrain down)
   groupYOffset: -50, // Y position of chunk groups (visual offset)
@@ -114,8 +114,10 @@ const terrainConfig = {
   color: {
     forcePalette: null as string | null,
     palettes: [
-      // { name: 'gray', leftShade: '#b9a2a2', rightShade: '#ecdfdf' },
+      { name: 'gray', leftShade: '#b9a2a2', rightShade: '#ecdfdf' },
       { name: 'mars', leftShade: '#bd421c', rightShade: '#c8623d' },
+      { name: 'sandy', leftShade: '#b1984e', rightShade: '#bd8d08' },
+      { name: 'polar', leftShade: '#ecf1f2', rightShade: '#8ac1e4' },
     ] as { name: string; leftShade: string; rightShade: string }[],
     hop: {
       rangeMin: 0,        // maps to leftShade

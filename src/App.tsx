@@ -59,7 +59,6 @@ const App: React.FC = () => {
   const isPausedRef = useRef(false);
   const [resourceAlert, setResourceAlert] = useState('');
   const lastFuelTier = useRef(4);
-  const lastHealthTier = useRef(4);
 
   const handleLogin = (e: React.FormEvent) => {
     e.preventDefault();
@@ -98,7 +97,6 @@ const App: React.FC = () => {
     setIsPaused(false);
     isPausedRef.current = false;
     lastFuelTier.current = 0;
-    lastHealthTier.current = 0;
     setResourceAlert('');
     setGameState('playing');
   };
@@ -158,16 +156,8 @@ const App: React.FC = () => {
       }
       lastFuelTier.current = fuelTier;
 
-      // Health threshold alerts (compare as percentage)
-      const healthPct = (newStats.health / newStats.maxHealth) * 100;
-      const healthThresholds = [75, 50, 25, 10];
-      const healthTier = healthThresholds.filter(t => healthPct <= t).length;
-      if (healthTier > lastHealthTier.current) {
-        const crossedAt = healthThresholds[healthTier - 1];
-        setResourceAlert(`HULL AT ${crossedAt}%`);
-        setTimeout(() => setResourceAlert(''), 2500);
-      }
-      lastHealthTier.current = healthTier;
+      // NOTE: Hull/health alerts are disabled — health is never damaged yet.
+      // Re-enable alongside the planned hull-damage feature (see TODO.md).
     };
 
     engine.onGameOver = (reason) => {
@@ -191,7 +181,11 @@ const App: React.FC = () => {
       cancelAnimationFrame(animationId);
       musicRef.current?.stop();
       musicRef.current = null;
-      if (containerRef.current) containerRef.current.innerHTML = '';
+      // Full teardown: removes listeners, frees GPU memory, releases the WebGL
+      // context, and removes the canvas. Without this, every session leaks a
+      // WebGL context and the browser eventually kills the canvas.
+      engineRef.current?.dispose();
+      engineRef.current = null;
     };
   }, [gameState]);
 
@@ -321,12 +315,8 @@ const App: React.FC = () => {
         <>
           <div id="hud-overlay">
             <div id="hud-left-stats">
-              <div id="health-section">
-                <div className="hud-label">HULL INTEGRITY <span className="hud-value">{stats.health}/{stats.maxHealth}</span></div>
-                <div id="health-bar" className="hud-bar">
-                  <div id="health-bar-fill" style={{ width: `${(stats.health / stats.maxHealth) * 100}%`, background: (stats.health / stats.maxHealth) < 0.3 ? 'var(--color-danger)' : 'var(--color-cyan)' }} />
-                </div>
-              </div>
+              {/* HULL INTEGRITY bar hidden — health is never damaged yet.
+                  Restore alongside the planned hull-damage feature (see TODO.md). */}
               <div id="fuel-section">
                 <div className="hud-label">PLASMA RESERVE <span className="hud-value">{stats.fuel}/{stats.maxFuel}</span></div>
                 <div id="fuel-bar" className="hud-bar">

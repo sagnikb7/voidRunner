@@ -20,7 +20,7 @@ Fly through alien landscapes at 360 km/h, dodge mountain ridges, dive into gorge
 - Diving builds speed; climbing bleeds it. Use `W` during climbs for a thrust boost.
 - The ship has a natural nose-down tendency — keep pitching up to maintain altitude.
 - Fly through the cyan plasma beams to refuel. Flying closer to the base gives more fuel.
-- Stay below 120m altitude — higher altitudes drain plasma faster. Above 200m is a death sentence.
+- Stay below 150m altitude — higher altitudes drain plasma faster. Above 200m is a death sentence.
 
 ## Getting Started
 
@@ -55,44 +55,52 @@ Deployable to Netlify, Vercel, or any static host with standard Vite settings.
 ```
 src/
 ├── engine/
-│   ├── gameConfig.ts        ← All tunable parameters (start here!)
-│   ├── constants.ts         ← Biome definitions + config export
-│   ├── GameEngine.ts        ← Main loop, scene setup, collision, effects
-│   ├── ShipController.ts    ← Flight physics, input handling
-│   ├── TerrainManager.ts    ← Procedural terrain, biomes, rocks, craters
-│   ├── PlasmaRecharger.ts   ← Fuel beam stations + spawning logic
-│   ├── ShipModel.ts         ← Procedural ship mesh geometry
-│   ├── MusicManager.ts      ← Background music with crossfade
-│   └── PersistenceService.ts← User data, upgrades, localStorage
+│   ├── masterConfig.ts              ← Top-level tunable parameters (start here!)
+│   ├── ModuleConfigs/
+│   │   ├── terrainConfig.ts         ← Terrain noise, biomes, rocks, craters, canyon, colours
+│   │   └── lightConfig.ts           ← Sun, lighting presets A–F, intensity walk
+│   ├── constants.ts                 ← Biome definitions + merged CONFIG export
+│   ├── GameEngine.ts                ← Main loop, scene, collision, effects, lifecycle
+│   ├── ShipController.ts            ← Flight physics, input handling
+│   ├── TerrainManager.ts            ← Procedural terrain, biomes, rocks, craters
+│   ├── LightingManager.ts           ← Scene lights (sun, fill/ambient/hemisphere, backlight)
+│   ├── PlasmaRecharger.ts           ← Fuel beam stations + spawning logic
+│   ├── ShipModel.ts                 ← Procedural ship mesh geometry
+│   ├── MusicManager.ts              ← Background music with crossfade
+│   └── PersistenceService.ts        ← User data, upgrades, localStorage
 ├── components/
-│   └── ShipPreview.tsx      ← 3D ship preview for the shop UI
-└── App.tsx                  ← Game UI, HUD, menus, shop
+│   └── ShipPreview.tsx              ← 3D ship preview for the shop UI
+└── App.tsx                          ← Game UI, HUD, menus, shop
 ```
 
 ## Configuration Reference
 
-All gameplay, physics, and visual parameters live in [`src/engine/gameConfig.ts`](src/engine/gameConfig.ts). Every value is commented — open it and start tweaking.
+Config is layered. Most tuning lives in [`src/engine/masterConfig.ts`](src/engine/masterConfig.ts); the two largest subsystems are split into [`ModuleConfigs/terrainConfig.ts`](src/engine/ModuleConfigs/terrainConfig.ts) and [`ModuleConfigs/lightConfig.ts`](src/engine/ModuleConfigs/lightConfig.ts). Every value is commented.
 
-| Section | What it controls | Example tweaks |
-|---------|-----------------|----------------|
-| `health` | Ship hull HP and upgrade scaling | Increase `max` for a more forgiving game |
-| `fuel` | Plasma drain rate, altitude penalties | Lower `drainRate` for longer flights |
-| `speed` | Min/max/cruise speed, acceleration, drag | Raise `max` for faster diving speeds |
-| `gravity` | Constant downward pull on the ship | Lower for a floatier, more arcadey feel |
-| `shipControls` | Pitch/roll/yaw torques, damping, agility | Raise `rollTorque` for snappier rolls |
-| `shipGlow` | Engine exhaust glow animation | Increase `thrustTarget` for brighter engines |
-| `camera` | FOV, chase distance, smoothing | Widen `offset` Z for a further camera |
-| `terrain` | Chunk size, noise params per biome type, rocks, craters | Raise `amp` in MOUNTAINS for taller peaks |
-| `terrain.biomes` | How long each biome lasts before changing | Lower `firstLength` for faster early transitions |
-| `plasmaRecharger` | Beam range, collection radius, spawn distance, difficulty ramp | Increase `collectionRadius` for easier pickups |
-| `altitude` | Warning/critical thresholds, death timer | Raise `criticalThreshold` to allow higher flight |
-| `visuals.bloom` | Glow post-processing intensity | Raise `baseStrength` for a more neon look |
-| `visuals.stars` | Starfield density, clustering, size tiers | Increase `minCount` for a denser sky |
-| `visuals.spaceObjects` | Planet/moon count, size, distance | Raise `maxCount` for a busier skybox |
-| `visuals.speedLines` | Motion streak particles | Increase `count` for denser speed trails |
-| `crash` | Death animation timing and camera roll | Increase `timerDuration` for a slower crash |
-| `motion` | Screen shake thresholds and intensity | Lower `shakeThreshold` for more frequent shake |
-| `upgrades` | Shop prices per upgrade tier | Adjust `costs` array to rebalance progression |
+| Section | File | What it controls |
+|---------|------|------------------|
+| `fuel` | masterConfig | Plasma drain rate, altitude penalties, upgrade efficiency |
+| `speed` | masterConfig | Min/max/cruise speed, acceleration, drag, gravity |
+| `shipControls` | masterConfig | Pitch/roll/yaw torques, damping, agility, nose-dip |
+| `shipGlow` | masterConfig | Engine exhaust glow animation + yaw differential |
+| `camera` | masterConfig | FOV, chase offset, smoothing, clipping planes |
+| `plasmaRecharger` | masterConfig | Beam range, collection radius, spawn distance, difficulty ramp |
+| `altitude` | masterConfig | Warning/critical thresholds, death timer, spawn clearance |
+| `visuals.bloom` | masterConfig | Glow post-processing intensity |
+| `visuals.stars` | masterConfig | Starfield density, clustering, size tiers |
+| `visuals.nightSky` | masterConfig | Horizon glow, galactic band, nebula patches |
+| `visuals.spaceObjects` | masterConfig | Planet/moon count, size, distance |
+| `visuals.speedLines` / `particles` | masterConfig | Motion streaks + collection particle bursts |
+| `crash` / `motion` / `timing` | masterConfig | Death animation, screen shake, frame timing |
+| `upgrades.costs` | masterConfig | Shop prices per upgrade tier |
+| `params` (per terrain type) | terrainConfig | Noise freq/amp/power/octaves/ridging per biome |
+| `biomes` | terrainConfig | Segment lengths + fog transition speed |
+| `rocks` / `craters` | terrainConfig | Decoration scattering |
+| `canyon` | terrainConfig | Gorge depth, width, meander, wall/floor shape |
+| `color` | terrainConfig | Terrain colour palettes + per-biome shade hop |
+| `sun` / `secondarySun` | lightConfig | Directional light position, colour, shadow rig |
+| `intensityWalk` | lightConfig | Sun-intensity random walk between biomes |
+| `activePreset` / `presets` | lightConfig | Fill/ambient/hemisphere mood (one of A–F) |
 
 ## Game Mechanics
 

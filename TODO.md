@@ -1,17 +1,22 @@
 # TODO
 
+Legend: **FEATURE** = new gameplay · **ATD** = attend to / polish · **TEST** = needs testing
+
 ## HIGH priority
-* ATD: investigate shake when over-speeding
-* ATD: Slight gap in spaceship 3d model, fuselage <> wing junction
-* ATD: use flaps while banking , change in 3d model and ship control interactions
-* FEATURE: auto regenerate plasma when flying in eco mode , regenerate rate increases on upgrade 
-* FEATURE: Figure out a way to destroy ship HP (cosmic mines)
-* FEATURE: user should be shown the game hints on initial login , access help later etc
 
-
+- **FEATURE** — Hull damage system (e.g. cosmic mines) to give the hull bar meaning.
+  Health is currently never reduced; the HUD hull bar is hidden until this lands.
+- **FEATURE** — Auto-regenerate plasma while flying in eco mode; regen rate scales with upgrades.
+- **FEATURE** — Show gameplay hints on first login; let the player open help later.
+- **ATD** — Investigate screen shake when over-speeding.
+- **ATD** — Slight gap in the ship 3D model at the fuselage ↔ wing junction.
+- **ATD** — Use flaps while banking (3D model + ship-control interaction changes).
 
 ## LOW priority
-* TEST: Spaceship.glb model
-* ATD: cone of plasma recharger shimmer/animate
-* ATD: For the 3rd hud fix the text allignment 
-* TEST: plasma-shooter
+
+- **ATD** — Re-enable the HULL INTEGRITY HUD bar + alerts once hull damage exists
+  (currently hidden in `App.tsx`; engine still emits `health`/`maxHealth`).
+- **ATD** — Plasma recharger cone should shimmer/animate more.
+- **ATD** — Fix text alignment on the 3rd (right) HUD block.
+- **TEST** — `Spaceship.glb` model.
+- **TEST** — Plasma-shooter concept.

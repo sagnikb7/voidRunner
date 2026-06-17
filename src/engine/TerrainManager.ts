@@ -321,6 +321,30 @@ export class TerrainManager {
   }
 
   /**
+   * Tear down all terrain: remove every chunk from the scene, dispose its
+   * geometries/materials, free the shared surface material, and clear state maps.
+   * Called by GameEngine.dispose() when a game session ends.
+   */
+  public dispose(scene: THREE.Scene) {
+    for (const [, group] of this.chunks) {
+      scene.remove(group);
+      group.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.geometry.dispose();
+          // Shared surface material is disposed once below — skip per-chunk.
+          if (obj.material !== this.terrainMaterial) {
+            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+            mats.forEach((m) => m.dispose());
+          }
+        }
+      });
+    }
+    this.terrainMaterial.dispose();
+    this.chunks.clear();
+    this.craters.clear();
+  }
+
+  /**
    * Build a single terrain chunk: heightmapped plane + rocks + craters.
    *
    * @param cx - Chunk grid X index

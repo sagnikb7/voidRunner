@@ -12,11 +12,13 @@ Deep dive into the systems and algorithms that power VOIDRUNNER. For setup and c
   - [Ridged Noise (Mountains)](#ridged-noise-mountains)
   - [Power Curve Shaping](#power-curve-shaping)
   - [Biome Blending](#biome-blending)
+- [Canyon Terrain](#canyon-terrain)
 - [Rock Scattering](#rock-scattering)
 - [Crater Generation](#crater-generation)
 - [Biome System](#biome-system)
   - [Biome Sequencing](#biome-sequencing)
   - [Visual Transitions](#visual-transitions)
+- [Terrain Colour](#terrain-colour)
 - [Flight Physics](#flight-physics)
   - [Quaternion Rotations](#quaternion-rotations)
   - [Momentum-Based Controls](#momentum-based-controls)
@@ -29,6 +31,7 @@ Deep dive into the systems and algorithms that power VOIDRUNNER. For setup and c
 - [Starfield Generation](#starfield-generation)
 - [Planet and Moon Generation](#planet-and-moon-generation)
 - [Lighting](#lighting)
+- [Night Sky](#night-sky)
 - [Post-Processing and Motion Effects](#post-processing-and-motion-effects)
 - [Altitude Guardrails](#altitude-guardrails)
 - [Upgrade System](#upgrade-system)
@@ -57,7 +60,7 @@ Player at chunk (5, 3), renderDist = 3:
    └───┴───┴───┴───┴───┴───┴───┘
 ```
 
-Each chunk is a `PlaneGeometry` (default 64×64 vertices) whose Y values are displaced by `getHeight(x, z)`. This means the terrain mesh has ~4,096 triangles per chunk, and with `renderDist = 3` there are 49 chunks loaded = ~200K triangles total. This keeps the frame rate high while still covering a large visible area.
+Each chunk is a `PlaneGeometry` subdivided `chunkRes × chunkRes` (default 16×16 = 17×17 vertices) whose Y values are displaced by `getHeight(x, z)`. That is ~512 triangles per chunk, and with `renderDist = 3` there are 7×7 = 49 chunks loaded ≈ 25K triangles total. The low-poly resolution keeps the frame rate high while still covering a large visible area; raise `chunkRes` for smoother terrain at a triangle-count cost.
 
 **Key config:** `terrain.chunkSize`, `terrain.chunkRes`, `terrain.renderDist`
 
@@ -66,12 +69,12 @@ Each chunk is a `PlaneGeometry` (default 64×64 vertices) whose Y values are dis
 Each vertex height is computed using **Fractal Brownian Motion** — a technique that layers multiple "octaves" of 2D simplex noise at increasing frequencies and decreasing amplitudes.
 
 ```
-Octave 0:  freq = 0.004,  amplitude = 1.0    (broad rolling shapes)
-Octave 1:  freq = 0.0084, amplitude = 0.5    (medium bumps)
-Octave 2:  freq = 0.0176, amplitude = 0.25   (fine low-poly detail)
+Octave 0:  freq = base,        amplitude = 1.0    (broad rolling shapes)
+Octave 1:  freq = base × 2.1,   amplitude = 0.5    (medium bumps)
+Octave 2:  freq = base × 4.41,  amplitude = 0.25   (fine low-poly detail)
 ```
 
-Each successive octave's frequency is multiplied by `noise.frequencyMultiplier` (2.1) and its amplitude by `noise.amplitudeDecay` (0.5). The final value is the weighted average of all octaves, producing a natural-looking height in the range [0, 1].
+The `base` frequency is the per-biome `freq` (e.g. FLAT 0.002, HILLS 0.004, MOUNTAINS 0.006). Each successive octave's frequency is multiplied by `noise.frequencyMultiplier` (2.1) and its amplitude by `noise.amplitudeDecay` (0.5). The final value is the weighted average of all octaves (divided by total amplitude), producing a natural-looking height in the range [0, 1].
 
 More octaves = finer detail but more expensive. Flat terrain uses 2 octaves (cheap), mountains use 4 (detailed ridges).
 
@@ -101,8 +104,10 @@ height = noise ^ power
 |---------|-------|--------|
 | FLAT | 1.0 | Linear — no change |
 | HILLS | 1.5 | Slightly sharpened peaks, flattened valleys |
-| MOUNTAINS | 2.2 | Aggressive peaks, wide flat valleys between them |
+| MOUNTAINS | 1.6 | Sharpened ridged peaks (combined with ridged noise) |
 | GORGES | 0.6 | Inverted — flattens peaks, deepens valleys into canyons |
+
+(CANYON does not use the power curve directly — see the dedicated section below.)
 
 A power < 1 (gorges) pushes values toward 1, making the terrain mostly high with deep gashes cut into it. A power > 1 (mountains) pushes values toward 0, making the terrain mostly low with dramatic spikes.
 
@@ -113,14 +118,40 @@ At any world position, two adjacent biomes are blended based on how far the play
 ```
 transition = (distFromSegmentStart) / segmentLength    // 0 → 1
 
-blendedNoise  = lerp(noise1, noise2, transition)
-blendedHeight = lerp(amp1,   amp2,   transition)
-finalHeight   = blendedNoise × blendedHeight + baseHeight
+h1          = sampleBiomeHeight(x, z, biome1.terrainType)   // full height for biome 1
+h2          = sampleBiomeHeight(x, z, biome2.terrainType)   // full height for biome 2
+finalHeight = lerp(h1, h2, transition) - craterDepression
 ```
 
-This means terrain smoothly morphs from one type to another — you'll see flat plains gradually grow into rolling hills, then into jagged mountains, with no hard edges.
+Each biome's full surface height (`noise ^ power × amp + baseHeight`, or the canyon formula) is computed independently, then the two are lerped. So terrain smoothly morphs from one type to another — flat plains grow into rolling hills, then into jagged mountains, with no hard edges. `getHeight()` is the single source of truth used by collision, object placement, and camera clamping.
 
 **Key config:** `terrain.params` (per-type freq, amp, power, octaves, ridged)
+
+---
+
+## Canyon Terrain
+
+**Source:** [`TerrainManager.ts → sampleCanyonHeight(), getCanyonCenter(), getCanyonHalfWidth()`](src/engine/TerrainManager.ts)
+
+The `CANYON` terrain type carves a **navigable gorge** between tall walls — distinct from `GORGES` (which only cuts random gashes). It uses a separate noise instance (`noise2DCanyon`) so the gorge shape is independent of the surface noise.
+
+**Shape:**
+1. **Centerline** — `getCanyonCenter(z)` drifts the gorge's X position using low-frequency noise (`meanderFreq`), so the canyon gently meanders along Z (max drift `meanderAmplitude`).
+2. **Half-width** — `getCanyonHalfWidth(z)` varies the gorge width along Z between `minHalfWidth` and `maxHalfWidth` using a second noise band (`widthFreq`).
+3. **Floor ↔ wall lerp** — at any `(x, z)`:
+
+```
+d = |x - center(z)|                      // distance from the centerline
+t = smoothstep(0, halfWidth(z), d)       // 0 inside gorge → 1 at rim and beyond
+
+floorH = floorNoise × floorAmp + baseHeight - gorgeDepth   // low, flat, navigable
+wallH  = wallNoise  × wallAmp  + baseHeight                 // tall slopes
+height = lerp(floorH, wallH, t)
+```
+
+The smoothstep gives a smooth floor-to-wall blend. Plasma rechargers in canyon biomes are snapped to within `±0.7 × halfWidth` of the centerline (see `GameEngine.constrainSpawnX`), forcing the player to fly *into* the gorge to refuel.
+
+**Key config:** `terrain.canyon.*`
 
 ---
 
@@ -175,37 +206,56 @@ Crater depressions span chunk boundaries, so `getHeight()` checks the current ch
 
 **Source:** [`TerrainManager.ts → growBiomes(), getBiomeAtDist()`](src/engine/TerrainManager.ts)
 
-Biomes are sequenced by the player's **radial distance from the world origin** (not by direction). Each biome has a random length (1,000–5,000 metres, except the first which is always 500m for a quick early transition).
+Biomes are sequenced by the player's **radial distance from the world origin** (not by direction). The first segment is always `firstLength` (500m) for a quick early transition; every later segment is a random length in `[minLength, minLength + maxExtraLength]` (1,000–2,500m).
 
 The biome list is stored as a **cumulative length array** that grows lazily as the player flies further:
 
 ```
-biomeLengths:     [500,  3200,  1800,  4500, ...]
-biomeCumulative:  [0,    500,   3700,  5500, 10000, ...]
+biomeLengths:     [500,  1800,  2200,  1300, ...]
+biomeCumulative:  [0,    500,   2300,  4500, 5800, ...]
 ```
 
 To find which biome the player is in at distance `d`, a binary search on `biomeCumulative` gives O(log n) lookup.
 
 A random **biome offset** is applied at session start so each game begins on a different biome. The offset is restricted to FLAT or HILLS types so the player never spawns inside a mountain.
 
-The five biomes cycle in order with the offset applied:
+The biomes cycle in order (with the offset applied), defined in `constants.ts`. Each entry carries only a `name`, `fog` colour, and `terrainType`:
 
-| Name | Terrain Type | Fog Color | Sun Color |
-|------|-------------|-----------|-----------|
-| AETHERIA | FLAT | Near-black | Cyan |
-| NOVA PRIME | MOUNTAINS | Dark orange | Orange |
-| VERIDIA | HILLS | Dark green | Green |
-| NEON VOID | GORGES | Dark purple | Magenta |
-| FROST REACH | HILLS | Blue-gray | Pale blue |
+| Name | Terrain Type | Fog Color |
+|------|-------------|-----------|
+| EMBER PEAKS | MOUNTAINS | Dark ember |
+| TEAL PLATEAU | FLAT | Near-black teal |
+| EMBER FLATS | FLAT | Dark ember |
+| AMBER GORGES | GORGES | Dark violet |
+| GLACIAL HILLS | HILLS | Cold blue-black |
+| VERDANT ROLL | HILLS | Near-black green |
+| TIDAL EXPANSE | HILLS | Deep teal |
+| FERNWEAVE HILLS | HILLS | Dark green |
+| CRIMSON CHASM | CANYON | Dark red |
+| AZURE RIFT | CANYON | Dark blue |
 
 ### Visual Transitions
 
-When the player crosses a biome boundary, the terrain color randomises to a new grayscale value and the following properties smoothly interpolate over time:
-- **Fog color** — blended via `lerpColors`
-- **Sun color** — blended via `lerpColors`
-- **Sun intensity** — linearly interpolated
+When the player crosses a biome boundary, three things happen:
+- **Terrain colour hops** to a new shade (see [Terrain Colour](#terrain-colour) below).
+- **Sun intensity hops** to a new target (see [Lighting](#lighting) below).
+- **Fog colour and sun intensity smoothly interpolate** from the old biome's values to the new ones via `lerpColors` / `lerp`.
 
-The transition speed is controlled by `terrain.biomes.transitionSpeed` (default 0.005 per frame = ~200 frames for a full transition).
+Note the **sun colour is fixed** (set once in `lightConfig.ts`) — it does *not* change per biome. Only fog colour and sun intensity animate. The transition speed is `terrain.biomes.transitionSpeed` (default 0.005 per frame ≈ 200 frames for a full blend).
+
+---
+
+## Terrain Colour
+
+**Source:** [`TerrainManager.ts → shadeToColor(), hopShade()`](src/engine/TerrainManager.ts)
+
+Terrain isn't a fixed colour per biome. At session start one **palette** is chosen (random, or forced via `color.forcePalette`) — e.g. `gray`, `mars`, `sandy`, `polar`. Each palette defines a `leftShade` (dark/cool end) and `rightShade` (light/warm end).
+
+A position on a number line `[hop.rangeMin, hop.rangeMax]` maps onto that palette via lerp (`shadeToColor`). On every biome change the position **hops** by a random signed amount (`hopMin`–`hopMax`). If a hop would cross either boundary, the position snaps back near the midpoint (± `midSnapJitter`) so the shade never sticks at an extreme. The result is a coherent palette that drifts shade-to-shade as you travel.
+
+When `material.heightGradient` is enabled, each chunk additionally lerps vertex colours between dark/bright variants of the current shade by per-vertex height; otherwise the whole chunk is a flat shade.
+
+**Key config:** `terrain.color.*`, `terrain.material.heightGradient*`
 
 ---
 
@@ -306,8 +356,8 @@ The manager ensures exactly **one active recharger** exists at all times. When t
 fuelT = clamp(fuelPercent / 100, 0, 1)
 distance = minDistance + (maxDistance - minDistance) × fuelT
 
-// fuel at 10%  → spawns ~175 units ahead
-// fuel at 100% → spawns ~400 units ahead
+// fuel at 10%  → spawns ~275 units ahead   (minDistance 250)
+// fuel at 100% → spawns ~500 units ahead   (maxDistance 500)
 ```
 
 The first recharger always spawns at a fixed distance (500 units) so the player sees it immediately.
@@ -324,7 +374,7 @@ horizFactor    = 1.0 - (horizDist / collectionRadius) × 0.5
                  → 1.0 at center, 0.5 at edge
 
 fuel = maxFuelReplenish × verticalFactor × horizFactor
-       → 90 fuel at point-blank, ~9 fuel at beam top edge
+       → 70 fuel at point-blank, ~7 fuel at beam top edge   (beamRange 90)
 ```
 
 This rewards precise flying — skimming low over the pad gives 10× more fuel than clipping the beam edge at altitude.
@@ -359,12 +409,12 @@ Stars are rendered as three layers of `THREE.Points` on a sphere around the came
 1. Generate 6 random **clump focal points** on the sphere using spherical coordinates
 2. For each star, 45% chance to cluster near a random focal point (organic Milky Way look), 55% chance of uniform random placement
 3. Stars are distributed across three size tiers for depth perception:
-   - 60% tiny (size 1.2) — distant background
-   - 30% small (size 2.2) — mid-field
-   - 10% large (size 3.8) — bright foreground stars
+   - 60% tiny (size 2.0) — distant background
+   - 30% small (size 3.5) — mid-field
+   - 10% large (size 5.5) — bright foreground stars
 4. Stars below `horizonCutoff` (-40 Y) are culled so they don't appear below the terrain
 
-Total star count is randomised between 1,000 and 3,000 per session.
+Total star count is randomised between 500 and 2,000 per session (`minCount` + up to `maxExtraCount`).
 
 **Key config:** `visuals.stars.*`
 
@@ -374,7 +424,7 @@ Total star count is randomised between 1,000 and 3,000 per session.
 
 **Source:** [`GameEngine.ts → createSpaceObjects()`](src/engine/GameEngine.ts)
 
-1–5 low-poly planets/moons are placed on the skybox using `IcosahedronGeometry` (subdivision level 1 for a faceted alien look).
+1–3 low-poly planets/moons are placed on the skybox using `IcosahedronGeometry` (subdivision level 1 for a faceted alien look).
 
 Each planet gets:
 - Random HSL color with high saturation (0.7) and lightness (0.7) for vibrant alien tones
@@ -391,21 +441,40 @@ Like stars, the space objects group follows the camera position so they appear f
 
 ## Lighting
 
-**Source:** [`GameEngine.ts → constructor(), setupLighting()`](src/engine/GameEngine.ts)
+**Source:** [`LightingManager.ts`](src/engine/LightingManager.ts), [`ModuleConfigs/lightConfig.ts`](src/engine/ModuleConfigs/lightConfig.ts)
 
-The scene uses a three-layer lighting setup:
+`LightingManager` owns every scene light. The rig has up to four lights:
 
 | Light | Type | Purpose |
 |-------|------|---------|
-| **Sun** | DirectionalLight | Primary illumination + shadow casting. Color and intensity change per biome. |
-| **Hemisphere** | HemisphereLight | Sky-to-ground gradient (blue sky → brown ground) for natural ambient. |
-| **Ambient** | AmbientLight | Flat fill to prevent pure-black shadows. |
+| **Primary sun** | DirectionalLight | Main illumination + shadow casting. Colour is **fixed** (`sun.color`); intensity is driven by the random walk below. |
+| **Secondary sun** | DirectionalLight | Optional warm backlight from behind for silhouette edges (`secondarySun.enabled`). |
+| **Hemisphere** | HemisphereLight | Sky-to-ground ambient gradient, from the active preset. |
+| **Ambient + Fill** | AmbientLight + DirectionalLight | Flat fill so shadows aren't pure black, from the active preset. |
 
-The sun casts PCF soft shadows via a 2048×2048 shadow map. The shadow camera frustum covers a 400×400 unit area around the origin.
+**Lighting presets (A–F):** the hemisphere / ambient / fill lights are not hand-tuned individually — they come as a bundle. `lightConfig.activePreset` selects one mood (e.g. *F: Ember Horizon*, *B: Cold Moonlight*, *E: Teal Void*). Change a single letter to swap the entire fill/ambient/hemisphere rig.
 
-**Fog** uses `FogExp2` (exponential falloff) — its color transitions between biomes to match the atmosphere. Default density is very low (0.0001) so it only affects distant chunks, creating depth without obscuring nearby terrain.
+**Sun-intensity random walk:** instead of a per-biome sun colour, only the sun's *intensity* changes between biomes — and it drifts rather than jumping to fixed values. On each biome change `hopSunIntensity()` (in `TerrainManager`) applies a small signed hop within `[intensityWalk.min, intensityWalk.max]`; crossing a boundary snaps it back near the midpoint. The value then lerps smoothly over the biome transition.
 
-**Key config:** `visuals.sun.*`, `visuals.lighting.*`, `visuals.fog.*`
+The sun casts PCF soft shadows via a `shadowMapSize`² shadow map (default 2048²); the shadow camera frustum is `shadowBounds` units around the origin.
+
+**Fog** uses `FogExp2` (exponential falloff) — its colour transitions between biomes to match the atmosphere. `visuals.fog.density` (default 0.0009) is low enough that it only fades distant chunks.
+
+**Key config:** `lightConfig.*` (sun, secondarySun, intensityWalk, activePreset/presets), `visuals.fog.density`
+
+---
+
+## Night Sky
+
+**Source:** [`GameEngine.ts → createHorizonGlow(), createGalacticBand(), createNebulae()`](src/engine/GameEngine.ts)
+
+Three procedural layers sit on the sky sphere (all follow the camera) to give the void an alien-atmosphere feel. Config under `visuals.nightSky.*`:
+
+- **Horizon glow** — a large open-ended `CylinderGeometry` ring at the horizon. Vertex colours encode a quadratic falloff from the mid-band (bright) to the top/bottom edges (transparent); additive blending means black reads as fully transparent. Bleeds coloured light up from the terrain line.
+- **Galactic band** — a dense strip of micro-stars in a narrow `phi` band. The band's width swells and pinches around the ring via a sum of three incommensurate sine harmonics (so it never obviously repeats), wider sections rendering brighter. The whole band is randomly tilted per session, and only appears with probability `galacticBand.spawnChance`.
+- **Nebulae** — soft cloud patches, each a `PlaneGeometry` textured with a canvas-baked radial gradient, placed by azimuth/elevation on the sky sphere and oriented to face the centre. Additive blending lets overlaps brighten seamlessly.
+
+**Key config:** `visuals.nightSky.horizonGlow`, `visuals.nightSky.galacticBand`, `visuals.nightSky.nebulae`
 
 ---
 
@@ -458,10 +527,10 @@ The game enforces altitude limits through escalating penalties:
 |----------|--------|
 | Below `groundWarningOffset` (15m above terrain) | "PULL UP!" warning + screen shake |
 | Below `collisionOffset` (1m above terrain) | Instant crash |
-| Above `warningThreshold` (120m) | "HIGH ALTITUDE" warning + 4× plasma drain |
-| Above `criticalThreshold` (200m) | "PULL BACK IMMEDIATELY!" + 10× drain + 3-second death timer |
+| Above `warningThreshold` (150m) | "HIGH ALTITUDE" warning + 3× plasma drain (`highAltMultiplier`) |
+| Above `criticalThreshold` (200m) | "PULL BACK IMMEDIATELY!" + 10× drain (`criticalAltMultiplier`) + 3-second death timer |
 
-This creates a vertical "corridor" — fly too low and you crash, fly too high and your fuel evaporates. The sweet spot is 15–120m altitude.
+This creates a vertical "corridor" — fly too low and you crash, fly too high and your fuel evaporates. The sweet spot is 15–150m altitude.
 
 **Key config:** `altitude.*`, `fuel.highAltMultiplier`, `fuel.criticalAltMultiplier`
 
@@ -480,6 +549,8 @@ Points earned during gameplay are saved as persistent credits (localStorage). Pl
 
 Upgrade costs escalate: 0 → 5K → 15K → 30K → 60K → 100K credits.
 
-Players can also swap between 5 ship color palettes (free, cosmetic only).
+Players can also swap between 5 ship colour palettes (free, cosmetic only).
 
-**Key config:** `upgrades.*`, `health.upgradeBonus`, `fuel.upgradeEfficiency`
+> **Note:** Hull Reinforcement raises `maxHealth`, but the hull/health system is **not yet wired** — `GameEngine.health` is never reduced, so the HUD hull bar is currently hidden. The upgrade still applies; it just has no visible effect until a hull-damage feature lands (see `TODO.md`).
+
+**Key config:** `upgrades.costs`, `health.upgradeBonus`, `fuel.upgradeEfficiency`

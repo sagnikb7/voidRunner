@@ -31,9 +31,26 @@ export class ShipController {
     this.setupInputs();
   }
 
+  // Bound listener references — kept so they can be removed in dispose()
+  private onKeyDown = (e: KeyboardEvent) => { this.keys[e.key] = true; };
+  private onKeyUp   = (e: KeyboardEvent) => { this.keys[e.key] = false; };
+
   private setupInputs() {
-    window.addEventListener('keydown', (e) => this.keys[e.key] = true);
-    window.addEventListener('keyup', (e) => this.keys[e.key] = false);
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+  }
+
+  /** Remove input listeners and free the ship mesh's GPU resources. */
+  public dispose() {
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    this.group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        mats.forEach((m) => m.dispose());
+      }
+    });
   }
 
   public update(dtScale: number = 1) {

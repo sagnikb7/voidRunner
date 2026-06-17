@@ -224,7 +224,7 @@ export class GameEngine {
     );
     this.scene.add(this.speedLines);
 
-    window.addEventListener('resize', this.onResize.bind(this));
+    window.addEventListener('resize', this.onResizeBound);
   }
 
   /**
@@ -662,11 +662,57 @@ export class GameEngine {
     });
   }
 
+  // Bound resize handler — stored so the same reference can be removed in dispose()
+  private onResizeBound = this.onResize.bind(this);
+
   private onResize() {
     this.camera.aspect = window.innerWidth / window.innerHeight;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.composer.setSize(window.innerWidth, window.innerHeight);
+  }
+
+  /**
+   * Tear down the entire engine: remove listeners, dispose all sub-systems,
+   * free every geometry/material/texture, and release the WebGL context.
+   * MUST be called when a game session ends — otherwise each new session leaks
+   * a WebGL context (the browser kills the canvas after ~16) plus GPU memory.
+   */
+  public dispose() {
+    window.removeEventListener('resize', this.onResizeBound);
+
+    // Sub-systems own their own GPU resources + listeners
+    this.ship.dispose();
+    this.terrain.dispose(this.scene);
+    this.plasmaManager.reset(); // disposes rechargers + resets difficulty counter
+
+    // Background visual groups + particle systems
+    const disposeGroup = (root: THREE.Object3D) => {
+      root.traverse((obj) => {
+        if (obj instanceof THREE.Points || obj instanceof THREE.Mesh) {
+          obj.geometry.dispose();
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          mats.forEach((m) => {
+            // Free any canvas/nebula textures bound to the material
+            const map = (m as THREE.MeshBasicMaterial).map;
+            if (map) map.dispose();
+            m.dispose();
+          });
+        }
+      });
+    };
+    [this.stars, this.skyExtras, this.spaceObjects, this.particles, this.speedLines]
+      .forEach((root) => { disposeGroup(root); this.scene.remove(root); });
+
+    // Restore cached ship materials map (harmless if already empty)
+    this.shipOriginalMaterials.clear();
+
+    // Post-processing + renderer + WebGL context
+    this.bloomPass.dispose();
+    this.composer.dispose();
+    this.renderer.dispose();
+    this.renderer.forceContextLoss();
+    this.renderer.domElement.parentNode?.removeChild(this.renderer.domElement);
   }
 
   /**

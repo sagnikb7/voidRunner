@@ -316,6 +316,9 @@ export class PlasmaRechargerManager {
   constructor(scene: THREE.Scene, getTerrainHeight: (x: number, z: number) => number) {
     this.scene = scene;
     this.getTerrainHeight = getTerrainHeight;
+    // Reset the module-global difficulty counter so each new game starts at
+    // baseline difficulty (rechargers spawn directly ahead again).
+    globalCollectCount = 0;
   }
 
   // ── Per-frame update ───────────────────────────────────────────────────────
