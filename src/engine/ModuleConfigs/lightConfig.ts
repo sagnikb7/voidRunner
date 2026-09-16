@@ -11,39 +11,29 @@ const lightConfig = {
 
   // Primary directional sun — casts shadows, illuminates terrain from above.
   sun: {
-    position:      [100, 380, -150] as [number, number, number], // 11AM — high overhead, slight east (+X) and south (-Z) lean
-    color:         0xfff5e0,  // warm white — single place to shift the whole scene's sun hue
-    intensity:     0.75,      // base sun brightness (modified by intensityWalk)
+    position:      [-280, 110, 400] as [number, number, number], // Matches the visible dusk sun.
+    color:         0xffd4ac,
+    intensity:     1.65,
     shadowMapSize: 2048,      // shadow texture resolution (higher = crisper, slower)
     shadowBounds:  200,       // shadow camera frustum size
     shadowNear:    0.5,
-    shadowFar:     500,
+    shadowFar:     850,
   },
 
   // Secondary sun — orange backlight from behind the typical flight direction.
   // Hits back faces of terrain features creating warm silhouette edges on
   // mountains and ridges as the ship flies toward them.
   secondarySun: {
-    enabled:   true,
+    enabled:   false,
     color:     0xff7733,                                 // orange — tune freely
     intensity: 0.6,                                      // relative to primary
     position:  [0, 60, 300] as [number, number, number], // low, directly behind
   },
 
-  // Sun intensity random walk — drifts between biomes instead of fixed per-biome values.
-  // On each biome change a small hop is applied. If it pushes past a boundary
-  // it snaps back near the midpoint (± midSnapJitter).
-  intensityWalk: {
-    min:           0.45,  // dimmest the sun ever gets
-    max:           1.25,  // brightest the sun ever gets
-    hopMin:        0.05,  // smallest intensity hop per biome change
-    hopMax:        0.15,  // largest intensity hop per biome change
-    midSnapJitter: 0.08,  // scatter around midpoint when snapping back
-  },
 
   // Switch activePreset to try different fill / ambient / hemisphere moods.
   // Each preset is a full lighting rig — change one letter to swap the whole mood.
-  activePreset: 'F' as 'A' | 'B' | 'C' | 'D' | 'E' | 'F',
+  activePreset: 'C' as 'A' | 'B' | 'C' | 'D' | 'E' | 'F',
 
   presets: {
 
@@ -62,8 +52,8 @@ const lightConfig = {
     // B: Cold Moonlight — pervasive blue-cold cast, medium ambient lifts shadows
     B: {
       ambientColor:     0x0d1530,
-      ambientIntensity: 0.15,
-      hemiSkyColor:     0x0a1228,
+      ambientIntensity: 0.3,
+      hemiSkyColor:     0x8997bf,
       hemiGroundColor:  0x050810,
       hemiIntensity:    0.55,
       fillColor:        0x2255dd,  // brighter cold blue
@@ -74,12 +64,12 @@ const lightConfig = {
     // C: Dusk Glow — neutral white ambient, purple hemisphere, visible and alien
     C: {
       ambientColor:     0xffffff,
-      ambientIntensity: 0.60,
-      hemiSkyColor:     0x0f0818,
-      hemiGroundColor:  0x080508,
-      hemiIntensity:    0.5,
-      fillColor:        0xffffff,
-      fillIntensity:    0.9,
+      ambientIntensity: 0.18,
+      hemiSkyColor:     0x8999cb,
+      hemiGroundColor:  0x674537,
+      hemiIntensity:    0.85,
+      fillColor:        0x9ab5df,
+      fillIntensity:    0.4,
       fillPosition:     [-150, 80, -80] as [number, number, number],
     },
 

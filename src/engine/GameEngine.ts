@@ -2,12 +2,16 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { SimulationClock } from './Simulation';
 import { CONFIG } from './constants';
 import { Upgrades } from './PersistenceService';
 import { TerrainManager } from './TerrainManager';
 import { ShipController } from './ShipController';
 import { PlasmaRechargerManager } from './PlasmaRecharger';
 import { LightingManager } from './LightingManager';
+import { SkyManager } from './SkyManager';
+import { createWorld, WorldProfile } from './WorldProfile';
 
 export interface GameStats {
   health: number;
@@ -21,6 +25,8 @@ export interface GameStats {
   warning: string;
   isCrashing: boolean;
   statusMessage: string;
+  clearance: number;
+  boosting: boolean;
 }
 
 /**
@@ -42,9 +48,7 @@ export class GameEngine {
   private bloomPass: UnrealBloomPass;
   private terrain: TerrainManager;
   private ship: ShipController;
-  private stars: THREE.Group;
-  private skyExtras: THREE.Group;
-  private spaceObjects: THREE.Group = new THREE.Group();
+  private sky: SkyManager;
   private lighting: LightingManager;
   private plasmaManager: PlasmaRechargerManager;
 
@@ -73,7 +77,14 @@ export class GameEngine {
   private crashReason = "";
   private crashTimer = 0;
   private shakeTimer = 0;
-  private lastDist = 0;
+  private distance = 0;
+  private previousPosition = new THREE.Vector3();
+  private simulation = new SimulationClock();
+  private statsTimer = 0;
+  private aimPoint = new THREE.Vector3();
+  private collisionPoint = new THREE.Vector3();
+  private paused = false;
+  private outputPass = new OutputPass();
 
   // Altitude Guardrails: Logic for high-altitude penalties
   private altWarning = "";
@@ -83,8 +94,6 @@ export class GameEngine {
   private statusMessage = "";
   private statusMessageTimer = 0;
 
-  // Smoothed delta time to prevent jitter from chunk generation
-  private smoothedDt = 1 / 60;
 
   // Cached per-frame vectors — allocated once, mutated each frame to avoid GC pressure
   private _fwd          = new THREE.Vector3(); // ship look-ahead direction
@@ -100,8 +109,9 @@ export class GameEngine {
   public onBiomeChange?: (name: string) => void;
   public onUpdateStats?: (stats: GameStats) => void;
   public onGameOver?: (reason: string) => void;
+  public onAim?: (x: number, y: number, visible: boolean) => void;
 
-  constructor(container: HTMLElement, upgrades: Upgrades) {
+  constructor(container: HTMLElement, upgrades: Upgrades, public readonly world: WorldProfile = createWorld()) {
     this.upgrades = upgrades;
     this.maxHealth = CONFIG.health.max + (this.upgrades.maxHealth * CONFIG.health.upgradeBonus);
     this.fuelDrainRate = CONFIG.fuel.drainRate * (1 - (this.upgrades.fuelEfficiency * CONFIG.fuel.upgradeEfficiency));
@@ -117,31 +127,24 @@ export class GameEngine {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, camera.pixelRatioCap));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.15;
     container.appendChild(this.renderer.domElement);
 
     // 2. Atmospheric & Environmental Effects
-    const fog = new THREE.FogExp2(0x000008, visuals.fog.density);
+    const fog = new THREE.FogExp2(world.sky.horizon, world.sky.hazeDensity);
     this.scene.fog = fog;
     this.renderer.setClearColor(0x000002);
 
     // 3. Lighting + System Managers
-    this.lighting = new LightingManager(this.scene);
-    this.terrain = new TerrainManager(this.scene, fog, this.lighting.sun);
+    this.lighting = new LightingManager(this.scene, world);
+    this.terrain = new TerrainManager(world);
     this.terrain.onBiomeChange = (name) => this.onBiomeChange?.(name);
 
     this.plasmaManager = new PlasmaRechargerManager(
       this.scene,
       (x, z) => this.terrain.getHeight(x, z)
     );
-
-    // Canyon constraint: when flying through a CANYON biome, rechargers are
-    // snapped to within the gorge so the player must navigate inside to collect.
-    this.plasmaManager.constrainSpawnX = (x, z) => {
-      if (this.terrain.getCurrentTerrainType() !== 'CANYON') return x;
-      const center = this.terrain.getCanyonCenter(z);
-      const hw     = this.terrain.getCanyonHalfWidth(z);
-      return THREE.MathUtils.clamp(x, center - hw * 0.7, center + hw * 0.7);
-    };
 
     this.ship = new ShipController(this.upgrades);
     this.scene.add(this.ship.group);
@@ -150,19 +153,13 @@ export class GameEngine {
     const spawnTerrainY = this.terrain.getHeight(0, 0) + terrain.groupYOffset;
     const { spawnClearance, spawnMinY, spawnMaxY } = CONFIG.altitude;
     this.ship.group.position.y = THREE.MathUtils.clamp(spawnTerrainY + spawnClearance, spawnMinY, spawnMaxY);
+    this.camera.position.copy(CONFIG.cameraOffset).add(this.ship.group.position);
+    this.camera.lookAt(this.ship.group.position);
+    this.terrain.update(this.ship.group.position, this.scene, 0);
 
     // 5. Background Visuals
-    this.stars = this.createStars();
-    this.scene.add(this.stars);
-
-    this.skyExtras = new THREE.Group();
-    this.skyExtras.add(this.createHorizonGlow());
-    if (Math.random() < CONFIG.visuals.nightSky.galacticBand.spawnChance) this.skyExtras.add(this.createGalacticBand());
-    this.skyExtras.add(this.createNebulae());
-    this.scene.add(this.skyExtras);
-
-    this.createSpaceObjects();
-    this.scene.add(this.spaceObjects);
+    this.sky = new SkyManager(this.scene, world);
+    this.sky.update(this.camera.position, 0);
 
     // 6. Particle System Initialization
     const particleCfg = visuals.particles;
@@ -194,6 +191,7 @@ export class GameEngine {
       bloomCfg.threshold
     );
     this.composer.addPass(this.bloomPass);
+    this.composer.addPass(this.outputPass);
 
     // 8. Motion FX: Speed lines for high-speed flight
     const slCfg = visuals.speedLines;
@@ -227,289 +225,6 @@ export class GameEngine {
     window.addEventListener('resize', this.onResizeBound);
   }
 
-  /**
-   * Generates a procedural starfield with clumps, layers, and horizon culling.
-   * Stars are grouped into a single unit that follows the camera for an infinite effect.
-   */
-  private createStars(): THREE.Group {
-    const group = new THREE.Group();
-    const starsCfg = CONFIG.visuals.stars;
-    const starCount = starsCfg.minCount + Math.floor(Math.random() * starsCfg.maxExtraCount);
-
-    // Create organic focal points (clumps) to avoid perfectly uniform distribution
-    const clumps = Array.from({ length: starsCfg.clumpCount }, () => ({
-        theta: Math.random() * Math.PI * 2,
-        phi: Math.acos(2 * Math.random() - 1),
-        spread: starsCfg.clumpSpreadMin + Math.random() * starsCfg.clumpSpreadRange
-    }));
-
-    const layers = [
-      { size: starsCfg.layers[0].size, color: 0xd0d8ff, ratio: starsCfg.layers[0].ratio }, // cool blue-white
-      { size: starsCfg.layers[1].size, color: 0xffe8d0, ratio: starsCfg.layers[1].ratio }, // warm amber-white
-      { size: starsCfg.layers[2].size, color: 0xe8d0ff, ratio: starsCfg.layers[2].ratio }  // soft lavender
-    ];
-
-    layers.forEach(layer => {
-      const geo = new THREE.BufferGeometry();
-      const vertices = [];
-      const count = Math.floor(starCount * layer.ratio);
-
-      for (let i = 0; i < count; i++) {
-        let theta, phi;
-
-        // Either cluster near a clump or distribute randomly
-        if (Math.random() < starsCfg.clusterChance) {
-          const clump = clumps[Math.floor(Math.random() * clumps.length)];
-          theta = clump.theta + (Math.random() - 0.5) * clump.spread;
-          phi = clump.phi + (Math.random() - 0.5) * clump.spread;
-        } else {
-          theta = Math.random() * Math.PI * 2;
-          phi = Math.acos(2 * Math.random() - 1);
-        }
-
-        const r = starsCfg.minRadius + Math.random() * starsCfg.radiusRange;
-        const x = r * Math.sin(phi) * Math.cos(theta);
-        const y = r * Math.sin(phi) * Math.sin(theta);
-        const z = r * Math.cos(phi);
-
-        // Cull stars below the horizon to improve performance
-        if (y > starsCfg.horizonCutoff) {
-          vertices.push(x, y, z);
-        }
-      }
-
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
-      const mat = new THREE.PointsMaterial({
-        color: layer.color,
-        size: layer.size,
-        transparent: true,
-        opacity: 0.9,
-        sizeAttenuation: true
-      });
-      group.add(new THREE.Points(geo, mat));
-    });
-
-    return group;
-  }
-
-  /**
-   * Cylindrical horizon glow — a large open-ended ring sitting at the horizon that
-   * bleeds coloured light upward from the terrain, giving an atmospheric alien feel.
-   * Vertex colours encode a quadratic falloff from the horizon toward the top and bottom
-   * edges; with additive blending black == fully transparent so no separate alpha needed.
-   */
-  private createHorizonGlow(): THREE.Mesh {
-    const cfg = CONFIG.visuals.nightSky.horizonGlow;
-    const geo = new THREE.CylinderGeometry(cfg.radius, cfg.radius, cfg.height, cfg.segments, 6, true);
-
-    const positions = geo.attributes.position as THREE.BufferAttribute;
-    const colors = new Float32Array(positions.count * 3);
-    const glowColor = new THREE.Color(cfg.color);
-    const halfH = cfg.height * 0.5;
-
-    for (let i = 0; i < positions.count; i++) {
-      const y = positions.getY(i);
-      // 1 at midpoint (y=0), 0 at top/bottom edges — quadratic falloff
-      const t = 1 - Math.min(Math.abs(y) / halfH, 1);
-      const intensity = t * t;
-      colors[i * 3]     = glowColor.r * intensity;
-      colors[i * 3 + 1] = glowColor.g * intensity;
-      colors[i * 3 + 2] = glowColor.b * intensity;
-    }
-
-    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-
-    const mat = new THREE.MeshBasicMaterial({
-      vertexColors: true,
-      transparent: true,
-      opacity: cfg.opacity,
-      blending: THREE.AdditiveBlending,
-      side: THREE.BackSide,
-      depthWrite: false,
-    });
-
-    const mesh = new THREE.Mesh(geo, mat);
-    // Shift down slightly so the bright midpoint sits at eye-level horizon
-    mesh.position.y = -cfg.height * 0.1;
-    return mesh;
-  }
-
-  /**
-   * Dense strip of micro-stars forming a galactic arm visible across the sky.
-   * Stars are distributed in a narrow phi band (equatorial plane) then the entire
-   * group is randomly tilted per session so the band cuts across the sky at a
-   * different angle each run.
-   */
-  private createGalacticBand(): THREE.Points {
-    const cfg = CONFIG.visuals.nightSky.galacticBand;
-    const vertices: number[] = [];
-    const colorValues: number[] = [];
-    const palette = cfg.colors.map((c: number) => new THREE.Color(c));
-
-    // Session-width: pick a base spread anywhere in the configured range
-    const phiSpread = cfg.phiSpreadMin + Math.random() * (cfg.phiSpreadMax - cfg.phiSpreadMin);
-
-    // Three random phase offsets — baked once so the shape is fixed for this session
-    // but different every run. Incommensurate frequencies (2.3 / 5.7 / 11.1) mean
-    // the combined wave never obviously repeats within a 2π sweep.
-    const p1 = Math.random() * Math.PI * 2;
-    const p2 = Math.random() * Math.PI * 2;
-    const p3 = Math.random() * Math.PI * 2;
-
-    // Returns a normalised modulation in [-1, 1] for a given theta
-    const bandMod = (theta: number) =>
-      0.50 * Math.sin(2.3  * theta + p1) +
-      0.30 * Math.sin(5.7  * theta + p2) +
-      0.20 * Math.sin(11.1 * theta + p3);
-
-    for (let i = 0; i < cfg.starCount; i++) {
-      const theta = Math.random() * Math.PI * 2;
-
-      // Local spread swells/pinches around the ring based on the harmonic sum
-      const mod        = bandMod(theta);                          // -1 → +1
-      const localSpread = phiSpread * (1 + cfg.widthVariation * mod);
-
-      const phi = Math.PI / 2 + (Math.random() - 0.5) * Math.max(localSpread, 0.005);
-      const r   = cfg.radius + (Math.random() - 0.5) * 60;
-
-      vertices.push(
-        r * Math.sin(phi) * Math.cos(theta),
-        r * Math.cos(phi),
-        r * Math.sin(phi) * Math.sin(theta)
-      );
-
-      // Wider sections feel denser/brighter: scale the colour by the same modulation
-      const brightness = 1 + cfg.brightnessVariation * mod;   // ~0.5 → 1.5
-      const c = palette[Math.floor(Math.random() * palette.length)];
-      colorValues.push(
-        Math.min(c.r * brightness, 1),
-        Math.min(c.g * brightness, 1),
-        Math.min(c.b * brightness, 1)
-      );
-    }
-
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
-    geo.setAttribute('color',    new THREE.Float32BufferAttribute(colorValues, 3));
-
-    const mat = new THREE.PointsMaterial({
-      vertexColors: true,
-      size: cfg.size,
-      transparent: true,
-      opacity: cfg.opacity,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      sizeAttenuation: true,
-    });
-
-    const points = new THREE.Points(geo, mat);
-    // Random tilt — different galactic orientation every session
-    points.rotation.x = Math.random() * Math.PI * 2;
-    points.rotation.z = Math.random() * Math.PI;
-    return points;
-  }
-
-  /**
-   * Soft nebula cloud patches at high elevation angles.
-   * Each patch is a PlaneGeometry textured with a canvas-baked radial gradient,
-   * placed on an imaginary sky sphere and oriented to face the scene centre.
-   * Additive blending means overlapping patches brighten naturally without seams.
-   */
-  private createNebulae(): THREE.Group {
-    const group = new THREE.Group();
-    const patches = CONFIG.visuals.nightSky.nebulae;
-    const skyDist = 750;
-
-    patches.forEach((patch: { color: number; opacity: number; azimuth: number; elevation: number; radius: number; tiltZ: number }) => {
-      // Bake a soft radial gradient into a canvas texture
-      const size = 256;
-      const canvas = document.createElement('canvas');
-      canvas.width  = size;
-      canvas.height = size;
-      const ctx = canvas.getContext('2d')!;
-      const c   = new THREE.Color(patch.color);
-      const r   = Math.round(c.r * 255);
-      const g   = Math.round(c.g * 255);
-      const b   = Math.round(c.b * 255);
-
-      const grad = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-      grad.addColorStop(0,    `rgba(${r},${g},${b},0.9)`);
-      grad.addColorStop(0.35, `rgba(${r},${g},${b},0.45)`);
-      grad.addColorStop(0.70, `rgba(${r},${g},${b},0.12)`);
-      grad.addColorStop(1,    `rgba(0,0,0,0)`);
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, size, size);
-
-      const texture = new THREE.CanvasTexture(canvas);
-
-      const geo = new THREE.PlaneGeometry(patch.radius * 2, patch.radius * 2);
-      const mat = new THREE.MeshBasicMaterial({
-        map: texture,
-        transparent: true,
-        opacity: patch.opacity,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      });
-
-      const mesh = new THREE.Mesh(geo, mat);
-
-      // Spherical placement: azimuth (horizontal) + elevation (vertical angle above horizon)
-      const px = skyDist * Math.cos(patch.elevation) * Math.cos(patch.azimuth);
-      const py = skyDist * Math.sin(patch.elevation);
-      const pz = skyDist * Math.cos(patch.elevation) * Math.sin(patch.azimuth);
-      mesh.position.set(px, py, pz);
-      mesh.lookAt(0, 0, 0);
-      // Small in-plane twist for organic irregularity
-      mesh.rotateZ(patch.tiltZ);
-
-      group.add(mesh);
-    });
-
-    return group;
-  }
-
-  /**
-   * Spawns random "planets" or space debris at extreme distances
-   * to provide a sense of scale and background depth.
-   */
-  private createSpaceObjects() {
-    const soCfg = CONFIG.visuals.spaceObjects;
-    const count = soCfg.minCount + Math.floor(Math.random() * soCfg.maxCount);
-    for (let i = 0; i < count; i++) {
-        const dist = soCfg.minDistance + Math.random() * soCfg.distanceRange;
-        const angle = Math.random() * Math.PI * 2;
-        const height = soCfg.minHeight + Math.random() * soCfg.heightRange;
-
-        const size = soCfg.minSize + Math.random() * soCfg.sizeRange;
-        const geo = new THREE.IcosahedronGeometry(size, 1);
-
-        const color = new THREE.Color().setHSL(Math.random(), 0.7, 0.7);
-        const mat = new THREE.MeshStandardMaterial({
-            color: color,
-            flatShading: true,
-            emissive: color,
-            emissiveIntensity: soCfg.emissiveIntensity
-        });
-
-        const planet = new THREE.Mesh(geo, mat);
-        planet.position.set(
-            Math.cos(angle) * dist,
-            height,
-            Math.sin(angle) * dist
-        );
-
-        planet.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, 0);
-
-        (planet as any).userData.rotSpeed = {
-            x: (Math.random() - 0.5) * soCfg.rotationSpeed,
-            y: (Math.random() - 0.5) * soCfg.rotationSpeed,
-            z: (Math.random() - 0.5) * soCfg.rotationSpeed
-        };
-
-        this.spaceObjects.add(planet);
-    }
-  }
 
   /**
    * Spawns "collection" particles when the ship gathers plasma.
@@ -555,10 +270,11 @@ export class GameEngine {
     } else if (this.shipOriginalMaterials.size > 0) {
       this.shipOriginalMaterials.forEach((origMat, mesh) => {
         if (mesh.material instanceof THREE.MeshStandardMaterial) {
-          mesh.material.emissive = (origMat as THREE.MeshStandardMaterial).emissive;
+          mesh.material.emissive.copy((origMat as THREE.MeshStandardMaterial).emissive);
           mesh.material.emissiveIntensity = (origMat as THREE.MeshStandardMaterial).emissiveIntensity;
         }
       });
+      this.shipOriginalMaterials.forEach(material => material.dispose());
       this.shipOriginalMaterials.clear();
     }
   }
@@ -641,8 +357,15 @@ export class GameEngine {
    * Basic AABB/Height check for terrain collision.
    */
   private checkCollisions() {
-    // _terrainHeightAtShip is computed earlier in animate() — no second noise evaluation needed
-    if (this.ship.group.position.y < this._terrainHeightAtShip + CONFIG.altitude.collisionOffset) this.triggerDeath("CRASHED INTO TERRAIN");
+    // At maximum speed each fixed substep travels only 1.25 world units.
+    for (const x of [0, -7.8, 7.8]) {
+      this.collisionPoint.set(x, 0, 0).applyQuaternion(this.ship.group.quaternion).add(this.ship.group.position);
+      const ground = this.terrain.getHeight(this.collisionPoint.x, this.collisionPoint.z) + CONFIG.terrain.groupYOffset;
+      if (this.collisionPoint.y < ground + CONFIG.altitude.collisionOffset) {
+        this.triggerDeath('CRASHED INTO TERRAIN');
+        return;
+      }
+    }
   }
 
   /**
@@ -655,11 +378,7 @@ export class GameEngine {
     this.crashTimer = CONFIG.crash.timerDuration;
     this.shakeTimer = CONFIG.crash.shakeTimerInitial;
 
-    this.ship.group.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) {
-        obj.material = new THREE.MeshBasicMaterial({ color: 0x000000 });
-      }
-    });
+    this.ship.resetInputs();
   }
 
   // Bound resize handler — stored so the same reference can be removed in dispose()
@@ -701,14 +420,18 @@ export class GameEngine {
         }
       });
     };
-    [this.stars, this.skyExtras, this.spaceObjects, this.particles, this.speedLines]
+    this.sky.dispose();
+    [this.particles, this.speedLines]
       .forEach((root) => { disposeGroup(root); this.scene.remove(root); });
 
     // Restore cached ship materials map (harmless if already empty)
+    this.shipOriginalMaterials.forEach(material => material.dispose());
     this.shipOriginalMaterials.clear();
+    this.lighting.dispose();
 
     // Post-processing + renderer + WebGL context
     this.bloomPass.dispose();
+    this.outputPass.dispose();
     this.composer.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
@@ -718,13 +441,17 @@ export class GameEngine {
   /**
    * The core game loop, called ~60 times per second.
    */
+  public setPaused(paused: boolean) {
+    this.paused = paused;
+    this.ship.resetInputs();
+    this.simulation.reset();
+    this.clock.getDelta();
+  }
+
   public animate() {
     const rawDt = this.clock.getDelta();
-    // Clamp DT to prevent massive jumps during lag or chunk generation
-    const clampedDt = Math.min(rawDt, CONFIG.timing.dtClampMax);
-    // Smooth DT to reduce jitter
-    this.smoothedDt = THREE.MathUtils.lerp(this.smoothedDt, clampedDt, CONFIG.timing.dtLerpFactor);
-    const dt = this.smoothedDt;
+    if (this.paused) return;
+    const dt = Math.min(rawDt, 0.1);
     const dtScale = dt * 60;
 
     if (this.isGameOver) {
@@ -744,16 +471,12 @@ export class GameEngine {
         if (this.crashTimer <= 0) {
           this.isGameOver = true;
           this.onGameOver?.(this.crashReason);
+          return;
         }
     }
 
     // --- 2. PROGRESSION & SCORING ---
-    const distTotal = this.ship.group.position.length();
     const dist2D = Math.sqrt(this.ship.group.position.x ** 2 + this.ship.group.position.z ** 2);
-    const deltaDist = distTotal - this.lastDist;
-    this.lastDist = distTotal;
-
-    this.points += deltaDist * 0.1;
     const alt = this.ship.group.position.y - CONFIG.terrain.groupYOffset;
 
     // --- 3. PROXIMITY & ALTITUDE LOGIC ---
@@ -772,10 +495,7 @@ export class GameEngine {
     const isCloseToGround = this.ship.group.position.y < terrainHeightAtShip + altCfg.groundWarningOffset;
     const isApproachingObstacle = this.ship.group.position.y < terrainHeightAhead + altCfg.groundWarningOffset;
 
-    if (isCloseToGround || isApproachingObstacle) {
-        this.altWarning = "PULL UP!";
-        this.shakeTimer = Math.max(this.shakeTimer, CONFIG.motion.warningShakeTimer);
-    } else if (alt >= altCfg.criticalThreshold) {
+    if (alt >= altCfg.criticalThreshold) {
         // Punish flying too high (leaving the atmosphere)
         currentFuelDrain *= CONFIG.fuel.criticalAltMultiplier;
         this.altGameOverTimer += dt;
@@ -790,14 +510,28 @@ export class GameEngine {
     }
 
     // --- 4. SHIP & MOVEMENT UPDATES ---
+    if ((isCloseToGround || isApproachingObstacle) && alt < altCfg.criticalThreshold) {
+      this.altWarning = 'PULL UP!';
+      this.shakeTimer = Math.max(this.shakeTimer, CONFIG.motion.warningShakeTimer);
+    }
     const { speed } = CONFIG;
     const motionCfg = CONFIG.motion;
 
     if (!this.isCrashing) {
-        this.fuel -= currentFuelDrain * dtScale;
-        if (this.fuel <= 0) this.triggerDeath("PLASMA DEPLETED");
-
-        this.ship.update(dtScale);
+        this.simulation.advance(dt, step => {
+          if (this.isCrashing) return;
+          this.previousPosition.copy(this.ship.group.position);
+          this.ship.update(step * 60);
+          this.checkCollisions();
+          if (this.isCrashing) return;
+          const traveled = this.previousPosition.distanceTo(this.ship.group.position);
+          this.distance += traveled;
+          this.points += traveled * 0.1;
+          if (CONFIG.fuel.enabled) {
+            this.fuel -= currentFuelDrain * step * 60 * (this.ship.isThrusting ? CONFIG.fuel.boostDrainMultiplier : 1);
+            if (this.fuel <= 0) this.triggerDeath('PLASMA DEPLETED');
+          }
+        });
 
         const motionIntensity = this.ship.motionIntensity;
 
@@ -825,7 +559,11 @@ export class GameEngine {
       this._idealCamPos.z += (Math.random() - 0.5) * shakeStrength;
       this.shakeTimer -= dt;
     }
-    this.camera.position.lerp(this._idealCamPos, CONFIG.camera.lerp);
+    const cameraBlend = 1 - Math.pow(1 - CONFIG.camera.lerp, dtScale);
+    this.camera.position.lerp(this._idealCamPos, cameraBlend);
+    const targetFov = THREE.MathUtils.lerp(CONFIG.camera.fov, CONFIG.camera.maxFov, (this.ship.currentSpeed - speed.min) / (speed.max - speed.min));
+    this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, cameraBlend);
+    this.camera.updateProjectionMatrix();
 
     // Safety: Prevent camera from clipping into terrain
     const terrainHeightAtCamera = this.terrain.getHeight(this.camera.position.x, this.camera.position.z) + CONFIG.terrain.groupYOffset;
@@ -835,18 +573,21 @@ export class GameEngine {
 
     // Maintain camera 'up' relative to ship for smooth rolls
     this._shipUpVec.set(0, 1, 0).applyQuaternion(this.ship.group.quaternion);
-    this.camera.up.lerp(this._shipUpVec, CONFIG.camera.lerp);
+    this.camera.up.lerp(this._shipUpVec, cameraBlend);
 
     this._camLookAt.copy(CONFIG.cameraLookAtOffset).applyQuaternion(this.ship.group.quaternion).add(this.ship.group.position);
     this.camera.lookAt(this._camLookAt);
+    this.camera.updateMatrixWorld();
+    this.aimPoint.set(0, 0, CONFIG.camera.aimDistance).applyQuaternion(this.ship.group.quaternion).add(this.ship.group.position).project(this.camera);
+    this.onAim?.((this.aimPoint.x + 1) * 50, (1 - this.aimPoint.y) * 50, Math.abs(this.aimPoint.x) < 1 && Math.abs(this.aimPoint.y) < 1 && Math.abs(this.aimPoint.z) < 1);
 
     // --- 6. PLASMA RECHARGE SYSTEM ---
-    const plasmaResult = this.plasmaManager.update(
+    const plasmaResult = CONFIG.fuel.enabled && !this.isCrashing ? this.plasmaManager.update(
       this.ship.group.position,
       this.ship.group.quaternion,
       this.fuel,
       dt
-    );
+    ) : { fuel: 0, points: 0 };
     if (plasmaResult.fuel > 0) {
       this.fuel = Math.min(CONFIG.fuel.max, this.fuel + plasmaResult.fuel);
       this.points += plasmaResult.points;
@@ -865,36 +606,31 @@ export class GameEngine {
 
     // --- 7. ENVIRONMENT & BACKGROUND SYNC ---
     this.terrain.update(this.ship.group.position, this.scene, dist2D);
-    this.checkCollisions();
+    this.lighting.update(this.ship.group.position);
     this.updateParticles();
 
     // Lock background objects to camera/ship to simulate infinite space
-    this.stars.position.copy(this.camera.position);
-    this.skyExtras.position.copy(this.camera.position);
-    this.spaceObjects.position.copy(this.camera.position);
+    this.sky.update(this.camera.position, dt);
     this.speedLines.position.copy(this.ship.group.position);
 
-    // Passive planetary rotation
-    this.spaceObjects.children.forEach(obj => {
-        if (obj instanceof THREE.Mesh && obj.userData.rotSpeed) {
-            obj.rotation.x += obj.userData.rotSpeed.x * dtScale;
-            obj.rotation.y += obj.userData.rotSpeed.y * dtScale;
-            obj.rotation.z += obj.userData.rotSpeed.z * dtScale;
-        }
-    });
-
     // --- 8. UI STATE DISPATCH ---
+    this.statsTimer -= dt;
+    if (this.statsTimer <= 0 || this.isCrashing) {
+    this.statsTimer = 0.1;
     this.onUpdateStats?.({
       health: Math.round(Math.max(0, this.health)), maxHealth: this.maxHealth,
       fuel: Math.round(Math.max(0, Math.min(this.fuel, CONFIG.fuel.max))), maxFuel: CONFIG.fuel.max,
       points: Math.floor(this.points),
       speed: Math.round(this.ship.currentSpeed * 3.6),
       alt: Math.round(alt),
-      dist: Math.round(distTotal),
+      dist: Math.round(this.distance),
+      clearance: Math.round(this.ship.group.position.y - this.terrain.getHeight(this.ship.group.position.x, this.ship.group.position.z) - CONFIG.terrain.groupYOffset),
+      boosting: this.ship.isThrusting,
       warning: this.altWarning,
       isCrashing: this.isCrashing,
       statusMessage: this.statusMessage
     });
+    }
 
     // Final render pass
     this.composer.render();

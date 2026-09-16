@@ -1,5 +1,8 @@
 // ─── Terrain Configuration ───────────────────────────────────────────────────
-// Controls all procedural terrain generation:
+// Active: chunks, FBM stacking, base offsets, rocks, craters and surface material.
+// WorldProfile now owns landforms, spatial regions, palette and world identity.
+// Legacy params/biomes/canyon/color blocks below are reference-only, not active rules.
+// Original configuration categories:
 //   - Chunk grid size and render distance
 //   - Per-biome noise parameters (FLAT / HILLS / MOUNTAINS / GORGES / CANYON)
 //   - FBM octave stacking
@@ -9,6 +12,8 @@
 //   - Terrain colour palettes and per-biome colour hop
 
 const terrainConfig = {
+  seed: null as number | null, // Optional initial mission seed; UI world codes support revisiting.
+  chunksPerFrame: 2,
 
   chunkSize: 200,  // world-units per terrain tile
   chunkRes: 16,    // vertex resolution per chunk (32×32 grid) — lower = more low-poly, fewer triangles
@@ -40,6 +45,7 @@ const terrainConfig = {
   // Controls how far the player flies before the terrain type changes.
   // First biome is short so new players see a transition early.
   biomes: {
+    transitionWidth: 300,  // Distinct biome interiors separated by short smooth blends.
     firstLength: 500,       // metres before first biome change
     minLength: 1000,        // shortest a biome can be after the first
     maxExtraLength: 1500,   // random extra length added (total: 1000–2500m)
@@ -112,6 +118,7 @@ const terrainConfig = {
   // On every biome change the shade "hops" by a random signed amount.
   // If the hop pushes past a boundary it snaps back near the midpoint (± hop.midSnapJitter).
   color: {
+    biomeColors: ['#ac6247', '#c88e61', '#c4a27f', '#8b718a', '#a98a72', '#ba7759', '#b58a69', '#8a7d92', '#ba604a', '#8d88ac'],
     forcePalette: null as string | null,
     palettes: [
       { name: 'gray', leftShade: '#b9a2a2', rightShade: '#ecdfdf' },

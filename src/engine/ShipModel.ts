@@ -43,7 +43,7 @@ const COCKPIT = {
 
 // Wing span stations — left side only; right side mirrors x
 const WING_STATIONS: WingStation[] = [
-  { x: -0.40, zFront:  0.35, zRear: -0.55, halfThick: 0.058 }, // root
+  { x: -0.30, zFront:  0.35, zRear: -0.55, halfThick: 0.058 }, // root overlaps bevel
   { x: -1.50, zFront:  0.10, zRear: -0.62, halfThick: 0.044 }, // inner
   { x: -2.60, zFront: -0.08, zRear: -0.72, halfThick: 0.028 }, // outer
   { x: -3.80, zFront: -0.22, zRear: -0.80, halfThick: 0.012 }, // tip
@@ -69,6 +69,7 @@ const FIN = {
 // ─── ShipModel ────────────────────────────────────────────────────────────────
 
 export class ShipModel {
+  private flaps: THREE.Group[] = [];
   public group: THREE.Group;
   public glowMaterialLeft:  THREE.MeshStandardMaterial;
   public glowMaterialRight: THREE.MeshStandardMaterial;
@@ -92,6 +93,25 @@ export class ShipModel {
     this.glowMaterialRight.emissiveIntensity = right;
   }
 
+  public setControlSurfaces(pitch: number, roll: number, dtScale: number) {
+    this.flaps.forEach((flap, i) => {
+      const target = pitch * 0.2 + roll * (i === 0 ? -0.3 : 0.3);
+      flap.rotation.x = THREE.MathUtils.lerp(flap.rotation.x, target, 1 - Math.pow(0.8, dtScale));
+    });
+  }
+
+  public dispose() {
+    const geometries = new Set<THREE.BufferGeometry>();
+    const materials = new Set<THREE.Material>();
+    this.group.traverse(obj => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      geometries.add(obj.geometry);
+      (Array.isArray(obj.material) ? obj.material : [obj.material]).forEach(mat => materials.add(mat));
+    });
+    geometries.forEach(geo => geo.dispose());
+    materials.forEach(mat => mat.dispose());
+  }
+
   // ── Orchestrator ─────────────────────────────────────────────────────────────
 
   private buildShip(skinColor: string, accentColor: string): THREE.Group {
@@ -105,6 +125,16 @@ export class ShipModel {
     this.addCannons(ship, mats.accent, mats.dark);
     this.addEngines(ship, mats.engine, mats.accent, mats.dark);
     this.addFins(ship, mats.hull);
+    // Raised dorsal spine and segmented armor make the silhouette readable at flight scale.
+    ShipModel.addPart(ship, new THREE.BoxGeometry(0.36, 0.12, 0.8), mats.dark, [0, 0.17, -0.5]);
+    [-1, 1].forEach(side => {
+      const flap = new THREE.Group();
+      flap.position.set(side * 2.35, 0, -0.65);
+      ShipModel.addPart(flap, new THREE.BoxGeometry(1.3, 0.045, 0.3), mats.accent, [0, 0, -0.12]);
+      this.flaps.push(flap);
+      ship.add(flap);
+      ShipModel.addPart(ship, new THREE.BoxGeometry(0.08, 0.06, 0.32), side < 0 ? this.glowMaterialLeft : this.glowMaterialRight, [side * 3.35, 0.045, -0.43]);
+    });
 
     ship.scale.setScalar(SHIP_SCALE);
     ship.traverse(child => {
@@ -281,9 +311,9 @@ export class ShipModel {
       new THREE.MeshStandardMaterial({ color, flatShading: true, roughness, metalness });
 
     return {
-      hull:   mat(skinColor,   0.7, 0.8),
+      hull:   mat(skinColor,   0.65, 0.3),
       accent: mat(accentColor, 0.6, 0.6),
-      canopy: mat(accentColor, 0.3, 0.4), // smoother/glossier for cockpit glass
+      canopy: mat(0x182b40, 0.22, 0.5), // Distinct smoked canopy, independent of livery.
       engine: mat(0x666666,    0.5, 0.6),
       dark:   mat(0x333333,    0.9, 0.1),
     };
@@ -331,8 +361,13 @@ export class ShipModel {
       const bRT: V3 = [b.x,  b.halfThick, b.zRear ];
       const bRB: V3 = [b.x, -b.halfThick, b.zRear ];
 
-      t(aFT, aRT, bRT); t(aFT, bRT, bFT); // top    (+y normal)
-      t(aFB, bFB, bRB); t(aFB, bRB, aRB); // bottom (−y normal)
+      if (tipDir > 0) {
+        t(aFT, bRT, aRT); t(aFT, bFT, bRT);
+        t(aFB, bRB, bFB); t(aFB, aRB, bRB);
+      } else {
+        t(aFT, aRT, bRT); t(aFT, bRT, bFT);
+        t(aFB, bFB, bRB); t(aFB, bRB, aRB);
+      }
 
       if (tipDir < 0) {                           // left wing
         t(aFT, bFT, bFB); t(aFT, bFB, aFB);      // leading edge

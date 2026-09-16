@@ -1,32 +1,40 @@
 import * as THREE from 'three';
 import { CONFIG } from './constants';
+import { createWorld, WorldProfile } from './WorldProfile';
 
 /**
  * LightingManager: Owns all scene lights.
  *
  * Lights managed here:
- *   - Primary sun   (DirectionalLight + shadow) — intensity driven externally by TerrainManager random walk
+ *   - Primary sun (DirectionalLight + shadow) — same bearing as the sky's visible sun
  *   - Preset lights (HemisphereLight, AmbientLight, fill DirectionalLight) — set once from activePreset
- *   - Secondary sun (optional backlight DirectionalLight) — set once from config
  *
- * GameEngine holds a LightingManager instance and passes `lighting.sun` to
- * TerrainManager so it can continue updating intensity via its random walk.
+ * Terrain generation does not mutate the atmosphere or light rig.
  */
 export class LightingManager {
-  /** Primary directional sun — colour fixed from config, intensity driven by TerrainManager. */
+  /** Primary sun — color/bearing/intensity from WorldProfile; shadow budget from lightConfig. */
   readonly sun: THREE.DirectionalLight;
+  private offset: THREE.Vector3;
 
-  constructor(private scene: THREE.Scene) {
+  public update(position: THREE.Vector3) {
+    this.sun.position.copy(position).add(this.offset);
+    this.sun.target.position.copy(position);
+    this.sun.target.updateMatrixWorld();
+  }
+
+  public dispose() { this.sun.shadow.dispose(); }
+
+  constructor(private scene: THREE.Scene, private world: WorldProfile = createWorld(7129)) {
+    this.offset = new THREE.Vector3(...world.lighting.position);
     this.sun = this.createPrimarySun();
     this.createPresetLights();
-    this.createSecondarySun();
   }
 
   // ── Primary sun ────────────────────────────────────────────────────────────
   private createPrimarySun(): THREE.DirectionalLight {
     const cfg = CONFIG.visuals.lighting.sun;
-    const sun = new THREE.DirectionalLight(cfg.color, cfg.intensity);
-    sun.position.set(cfg.position[0], cfg.position[1], cfg.position[2]);
+    const sun = new THREE.DirectionalLight(this.world.lighting.color, this.world.lighting.intensity);
+    sun.position.copy(this.offset);
     sun.castShadow = true;
     sun.shadow.mapSize.width  = cfg.shadowMapSize;
     sun.shadow.mapSize.height = cfg.shadowMapSize;
@@ -37,6 +45,9 @@ export class LightingManager {
     sun.shadow.camera.near   =  cfg.shadowNear;
     sun.shadow.camera.far    =  cfg.shadowFar;
     this.scene.add(sun);
+    this.scene.add(sun.target);
+    sun.shadow.bias = -0.0003;
+    sun.shadow.normalBias = 0.2;
     return sun;
   }
 
@@ -45,22 +56,14 @@ export class LightingManager {
     const lighting = CONFIG.visuals.lighting;
     const p = lighting.presets[lighting.activePreset];
 
-    const hemi = new THREE.HemisphereLight(p.hemiSkyColor, p.hemiGroundColor, p.hemiIntensity);
+    const hemi = new THREE.HemisphereLight(this.world.lighting.sky, this.world.lighting.ground, p.hemiIntensity);
     this.scene.add(hemi);
 
     this.scene.add(new THREE.AmbientLight(p.ambientColor, p.ambientIntensity));
 
-    const fill = new THREE.DirectionalLight(p.fillColor, p.fillIntensity);
+    const fill = new THREE.DirectionalLight(this.world.lighting.fill, p.fillIntensity);
     fill.position.set(p.fillPosition[0], p.fillPosition[1], p.fillPosition[2]);
     this.scene.add(fill);
   }
 
-  // ── Secondary sun (optional backlight) ─────────────────────────────────────
-  private createSecondarySun(): void {
-    const sec = CONFIG.visuals.lighting.secondarySun;
-    if (!sec.enabled) return;
-    const secondary = new THREE.DirectionalLight(sec.color, sec.intensity);
-    secondary.position.set(sec.position[0], sec.position[1], sec.position[2]);
-    this.scene.add(secondary);
-  }
 }

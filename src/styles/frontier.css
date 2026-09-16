@@ -1,0 +1,76 @@
+:root {
+  --color-cyan: #9cdde2;
+  --color-text-accent: #9cdde2;
+  --color-text-muted: #9da9b6;
+  --color-gold: #e4ad7b;
+}
+
+#menu-screen, #login-screen, #hangar-screen {
+  background:
+    radial-gradient(ellipse at 80% 12%, #85574635, transparent 48%),
+    radial-gradient(ellipse at 15% 85%, #55658635, transparent 50%), #10141e;
+}
+#menu-screen::after, #login-screen::after {
+  content: ''; position: absolute; inset: 55% 0 0; pointer-events: none;
+  background: linear-gradient(155deg, #9f654725, #26364938);
+  clip-path: polygon(0 75%, 12% 44%, 22% 65%, 42% 8%, 58% 56%, 68% 32%, 86% 76%, 100% 30%, 100% 100%, 0 100%);
+}
+.eyebrow { font-size: 10px; letter-spacing: 4px; color: #e4ad7b; margin: 0 0 24px; }
+#menu-screen h1 { font-size: clamp(42px, 7vw, 92px); letter-spacing: -3px; font-weight: 500; }
+.title-accent { color: #e4ad7b; }
+.intro-copy { color: #aab5c4; font-size: 13px; line-height: 1.8; }
+.pilot-id { font-size: 11px; color: #d8e2eb; letter-spacing: 2px; margin: 26px 0 0; }
+#menu-screen .credits { font-size: 11px; color: #aab5c4; }
+#menu-actions { margin-top: 24px; gap: 12px; }
+.btn { border-width: 1px; font-size: 12px; letter-spacing: 1px; padding: 15px 24px; }
+#menu-actions .btn:first-child { background: #a6dce0; color: #101922; }
+.mission-brief { margin-top: 38px; max-width: 440px; padding: 18px 24px; border-left: 1px solid #e4ad7b66; font-size: 11px; line-height: 1.8; color: #aab5c4; }
+.mission-brief > span { color: #e4ad7b; font-size: 10px; letter-spacing: 2px; }
+.mission-brief p { margin: 7px 0; }
+.btn:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid #e4ad7b; outline-offset: 5px; }
+button:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+.palette-swatch { padding: 0; background: none; }
+.palette-swatch > div { width: 100%; }
+#hangar-header { margin-bottom: 28px; }
+#ship-preview-panel { flex: 1; min-width: 0; }
+#ship-preview-canvas { width: 100%; box-sizing: border-box; border-color: #9cdde233; }
+#hangar-upgrades { max-width: 420px; }
+.shop-card { background: #141c28bb; border-radius: 3px; }
+#hud-overlay { top: 28px; left: 32px; right: 32px; text-shadow: none; font-size: 11px; }
+#hud-overlay > div { background: linear-gradient(120deg, #111b29b8, #111b2950); border: 0; border-top: 1px solid #9cdde244; border-radius: 0; padding: 14px 18px; }
+#hud-center-status:empty { display: none; }
+#hud-right-stats { text-align: right; line-height: 1.8; min-width: 150px; }
+#hud-points { color: #e4ad7b; font-size: 18px; }
+.hud-bar { height: 4px; width: 180px; }
+.hud-label { letter-spacing: 1px; font-size: 10px; }
+.flight-mode { margin-top: 12px; color: #e4ad7b; font-size: 10px; }
+.flight-mode span { color: #9da9b6; font-size: 9px; }
+#aim-reticle { position: absolute; left: 50%; top: 50%; width: 38px; height: 38px; transform: translate(-50%, -50%); pointer-events: none; z-index: 12; border: 1px solid #d3faff99; border-radius: 50%; filter: drop-shadow(0 1px 2px #09131e); }
+#aim-reticle::before, #aim-reticle::after { content: ''; position: absolute; background: #d3faff; }
+#aim-reticle::before { width: 54px; height: 1px; left: -8px; top: 18px; background: linear-gradient(to right, #d3faff 8px, transparent 8px, transparent 46px, #d3faff 46px); }
+#aim-reticle::after { width: 1px; height: 8px; top: -8px; left: 18px; }
+#aim-reticle i { position: absolute; width: 3px; height: 3px; background: #eaffff; top: 17px; left: 17px; border-radius: 50%; }
+#aim-reticle span { position: absolute; top: 48px; left: 50%; transform: translateX(-50%); font-size: 7px; letter-spacing: 2px; color: #d3faffbb; }
+.flight-footer { position: absolute; left: 32px; right: 32px; bottom: 24px; display: flex; justify-content: space-between; color: #d8e6edbb; font-size: 9px; letter-spacing: 1px; pointer-events: none; text-shadow: 0 1px 3px #071019; }
+.flight-footer b { font-weight: normal; margin-left: 24px; color: #a7b9c6; }
+.btn-retry { margin-top: 12px; }
+#pause-overlay { overflow-y: auto; padding: 32px; box-sizing: border-box; }
+@media (max-width: 760px) {
+  #menu-screen { padding: 28px 20px; box-sizing: border-box; overflow-y: auto; }
+  #menu-actions { flex-wrap: wrap; justify-content: center; }
+  .mission-brief { margin-top: 22px; }
+  #hangar-screen { justify-content: flex-start; padding: 80px 20px 32px; }
+  #hangar-layout { flex-direction: column; gap: 20px; }
+  #ship-preview-panel, #hangar-upgrades { width: 100%; max-width: none; }
+  #hud-overlay { left: 12px; right: 12px; top: 12px; flex-wrap: wrap; gap: 6px; }
+  #hud-overlay > div { padding: 10px; }
+  #hud-center-status { order: 3; width: 100%; }
+  .hud-bar { width: 135px; }
+  .flight-mode span { display: none; }
+  .flight-footer { left: 16px; right: 16px; font-size: 8px; }
+  .flight-footer b { display: none; }
+  #pause-help-layout { flex-direction: column; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

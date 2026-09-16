@@ -1,431 +1,330 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { GameEngine, GameStats } from './engine/GameEngine';
-import { PersistenceService, UserData, Upgrades } from './engine/PersistenceService';
+import { PersistenceService, UserData } from './engine/PersistenceService';
 import { ShipPreview } from './components/ShipPreview';
+import { Brand, Button, Controls, Metric, Modal, PreviewBoundary, WorldArt } from './components/Interface';
 import { MusicManager } from './engine/MusicManager';
 import { CONFIG } from './engine/constants';
+import { createWorld, parseWorldCode } from './engine/WorldProfile';
 
-const PALETTE_OPTIONS = [
-  { 
-    name: 'Solaris',     
-    skinColor: '#F4D35E', 
-    accentColor: '#EE964B' 
-  }, // warm golden hull + burnt orange — high-energy, starfighter aesthetic
-
-  { 
-    name: 'Nebula',      
-    skinColor: '#5F4B8B', 
-    accentColor: '#E0A6FF' 
-  }, // deep violet + soft magenta — cosmic / sci-fi exotic
-
-  { 
-    name: 'Verdant',     
-    skinColor: '#2F5D50', 
-    accentColor: '#7DCEA0' 
-  }, // muted green hull + mint accent — industrial / eco-tech hybrid
-
-  { 
-    name: 'Arctic',      
-    skinColor: '#D9EAFD', 
-    accentColor: '#3A86FF' 
-  }, // icy white-blue + vivid azure — clean, high-tech exploration
-
-  { 
-    name: 'Inferno',     
-    skinColor: '#2B0F0F', 
-    accentColor: '#FF3D00' 
-  }, // dark ember base + bright lava orange — aggressive combat profile
+const LIVERIES = [
+  { name: 'Ceramic', skin: '#c3ced8', accentColor: '#d79a64' },
+  { name: 'Basalt', skin: '#454e56', accentColor: '#b3c1bb' },
+  { name: 'Fieldwork', skin: '#66786a', accentColor: '#d5c5a5' },
+  { name: 'Oxide', skin: '#9b6957', accentColor: '#d5d0c5' },
 ];
+const INITIAL: GameStats = { health: 100, maxHealth: 100, fuel: 100, maxFuel: 100, points: 0, speed: 0, alt: 0, dist: 0, warning: '', isCrashing: false, statusMessage: '', clearance: 0, boosting: false };
+type Screen = 'mission' | 'hangar' | 'playing' | 'result';
+const number = (n: number) => Math.floor(n).toLocaleString();
 
-const UPGRADE_COSTS = CONFIG.upgrades.costs;
-
-const App: React.FC = () => {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const engineRef = useRef<GameEngine | null>(null);
-  const musicRef = useRef<MusicManager | null>(null);
-
-  const [user, setUser] = useState<UserData | null>(PersistenceService.getCurrentUser());
-  const [usernameInput, setUsernameInput] = useState('');
-  const [gameState, setGameState] = useState<'menu' | 'shop' | 'playing' | 'gameOver'>('menu');
-
-  const [stats, setStats] = useState<GameStats>({
-    health: 100, maxHealth: 100, fuel: 100, maxFuel: 100,
-    points: 0, speed: 0, alt: 0, dist: 0,
-    warning: '', isCrashing: false, statusMessage: ''
-  });
-  const [discovery, setDiscovery] = useState<{ name: string; visible: boolean }>({ name: '', visible: false });
-  const [gameOverReason, setGameOverReason] = useState('');
-  const [isPaused, setIsPaused] = useState(false);
-  const isPausedRef = useRef(false);
-  const [resourceAlert, setResourceAlert] = useState('');
-  const lastFuelTier = useRef(4);
-
-  const handleLogin = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!usernameInput.trim()) return;
-    const loggedInUser = PersistenceService.login(usernameInput.trim());
-    setUser(loggedInUser);
-    setGameState('menu');
-  };
-
-  const handleLogout = () => {
-    PersistenceService.logout();
-    setUser(null);
-    setGameState('menu');
-  };
-
-  const togglePause = useCallback(() => {
-    setIsPaused(prev => {
-      isPausedRef.current = !prev;
-      return !prev;
-    });
+export default function App() {
+  const [user, setUser] = useState<UserData | null>(() => PersistenceService.getCurrentUser());
+  const [callsign, setCallsign] = useState('');
+  const [screen, setScreen] = useState<Screen>('mission');
+  const [world, setWorld] = useState(() => createWorld(CONFIG.terrain.seed ?? undefined));
+  const [code, setCode] = useState(world.code);
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+  const [codeError, setCodeError] = useState('');
+  const [manual, setManual] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [stats, setStats] = useState(INITIAL);
+  const [region, setRegion] = useState('Departure zone');
+  const [reason, setReason] = useState('');
+  const [earned, setEarned] = useState(0);
+  const container = useRef<HTMLDivElement>(null);
+  const reticle = useRef<HTMLDivElement>(null);
+  const engine = useRef<GameEngine | null>(null);
+  const pauseRef = useRef(false);
+  const finish = useRef<(reason: string) => void>(() => { });
+  const heading = useRef<HTMLHeadingElement>(null);
+  const pause = useCallback((value: boolean) => {
+    pauseRef.current = value; engine.current?.setPaused(value); setPaused(value);
   }, []);
-
+  useEffect(() => { heading.current?.focus(); }, [screen, !!user]);
   useEffect(() => {
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && gameState === 'playing') {
-        e.preventDefault();
-        togglePause();
-      }
+    if (screen !== 'playing') return;
+    const key = (e: KeyboardEvent) => {
+      // The native dialog owns Escape while paused, avoiding a double toggle.
+      if (e.key === 'Escape' && !e.repeat && !pauseRef.current) { e.preventDefault(); pause(true); }
     };
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
-  }, [gameState, togglePause]);
-
-  const startGame = () => {
-    if (!user) return;
-    setIsPaused(false);
-    isPausedRef.current = false;
-    lastFuelTier.current = 0;
-    setResourceAlert('');
-    setGameState('playing');
-  };
-
-  const buyUpgrade = (type: keyof Upgrades) => {
-    if (!user) return;
-    const currentLevel = user.upgrades[type] as number;
-    if (currentLevel >= 5) return;
-    const cost = UPGRADE_COSTS[currentLevel + 1];
-    if (user.totalPoints >= cost) {
-      const updatedUser = {
-        ...user,
-        totalPoints: user.totalPoints - cost,
-        upgrades: { ...user.upgrades, [type]: currentLevel + 1 }
-      };
-      setUser(updatedUser);
-      PersistenceService.saveUser(updatedUser);
-    }
-  };
-
-  const changePalette = (skinColor: string, accentColor: string) => {
-    if (!user) return;
-    const updatedUser = {
-      ...user,
-      upgrades: { ...user.upgrades, skin: skinColor, accentColor }
-    };
-    setUser(updatedUser);
-    PersistenceService.saveUser(updatedUser);
-  };
-
+    const blur = () => pause(true);
+    window.addEventListener('keydown', key); window.addEventListener('blur', blur);
+    return () => { window.removeEventListener('keydown', key); window.removeEventListener('blur', blur); };
+  }, [screen, pause]);
   useEffect(() => {
-    if (gameState !== 'playing' || !containerRef.current || !user) return;
-
+    if (screen !== 'playing' || !container.current || !user) return;
+    let disposed = false, completed = false, frame = 0;
+    let game: GameEngine | undefined;
     const music = new MusicManager();
-    musicRef.current = music;
-    music.start();
+    try {
+      game = new GameEngine(container.current, user.upgrades, world);
+      engine.current = game;
+      music.start();
+      game.onAim = (x, y, visible) => {
+        if (!reticle.current) return;
+        Object.assign(reticle.current.style, { left: x + '%', top: y + '%', visibility: visible ? 'visible' : 'hidden' });
+      };
+      game.onBiomeChange = setRegion;
+      game.onUpdateStats = s => { if (!disposed) { setStats(s); setReady(true); } };
+      finish.current = message => {
+        if (disposed || completed || !game) return;
+        completed = true;
+        const credits = Math.floor(game.points);
+        const updated = { ...user, totalPoints: user.totalPoints + credits };
+        PersistenceService.saveUser(updated); setUser(updated);
+        setEarned(credits); setReason(message); setScreen('result'); pause(false);
+      };
+      game.onGameOver = message => finish.current(message);
+      const animate = () => { if (disposed || completed) return; if (!pauseRef.current) game!.animate(); frame = requestAnimationFrame(animate); };
+      frame = requestAnimationFrame(animate);
+    } catch (e) {
+      console.error('Flight initialization failed', e);
+      setError('The flight renderer could not start. Check that WebGL is enabled, then try again.'); setScreen('mission');
+    }
+    return () => { disposed = true; cancelAnimationFrame(frame); music.stop(); game?.dispose(); engine.current = null; finish.current = () => { }; };
+    // Pilot and equipment are a launch snapshot; banking credits must not restart the engine.
+  }, [screen, world]);
+  const launch = () => { setStats(INITIAL); setRegion('Departure zone'); setReady(false); setError(''); pause(false); setScreen('playing'); };
+  const save = (updated: UserData) => { PersistenceService.saveUser(updated); setUser(updated); };
+  const nextWorld = () => { const next = createWorld(); setWorld(next); setCode(next.code); setError(''); setCodeError(''); setNotice('New destination prepared.'); };
+  const applyCode = (e: React.FormEvent) => {
+    e.preventDefault(); const seed = parseWorldCode(code.trim());
+    if (seed === null) { setCodeError('Enter an 8-character world code using 0–9 and A–F.'); return; }
+    const next = createWorld(seed); setWorld(next); setCode(next.code); setError(''); setCodeError(''); setNotice('Destination loaded.');
+  };
+  const logout = () => { PersistenceService.logout(); setUser(null); setCallsign(''); setScreen('mission'); setNotice(''); };
 
-    const engine = new GameEngine(containerRef.current, user.upgrades);
-    engineRef.current = engine;
-
-    engine.onBiomeChange = (name) => {
-      setDiscovery({ name, visible: true });
-      setTimeout(() => setDiscovery(prev => ({ ...prev, visible: false })), 3000);
-    };
-
-    engine.onUpdateStats = (newStats) => {
-      setStats(newStats);
-
-      // Fuel threshold alerts (compare as percentage)
-      const fuelPct = (newStats.fuel / newStats.maxFuel) * 100;
-      const fuelThresholds = [75, 50, 25, 10];
-      const fuelTier = fuelThresholds.filter(t => fuelPct <= t).length;
-      if (fuelTier > lastFuelTier.current) {
-        const crossedAt = fuelThresholds[fuelTier - 1];
-        setResourceAlert(`PLASMA AT ${crossedAt}%`);
-        setTimeout(() => setResourceAlert(''), 2500);
-      }
-      lastFuelTier.current = fuelTier;
-
-      // NOTE: Hull/health alerts are disabled — health is never damaged yet.
-      // Re-enable alongside the planned hull-damage feature (see TODO.md).
-    };
-
-    engine.onGameOver = (reason) => {
-      setGameOverReason(reason);
-      setGameState('gameOver');
-      if (user) {
-        const updatedUser = { ...user, totalPoints: user.totalPoints + Math.floor(engine.points) };
-        setUser(updatedUser);
-        PersistenceService.saveUser(updatedUser);
-      }
-    };
-
-    let animationId: number;
-    const animate = () => {
-      if (!isPausedRef.current) engine.animate();
-      animationId = requestAnimationFrame(animate);
-    };
-    animate();
-
-    return () => {
-      cancelAnimationFrame(animationId);
-      musicRef.current?.stop();
-      musicRef.current = null;
-      // Full teardown: removes listeners, frees GPU memory, releases the WebGL
-      // context, and removes the canvas. Without this, every session leaks a
-      // WebGL context and the browser eventually kills the canvas.
-      engineRef.current?.dispose();
-      engineRef.current = null;
-    };
-  }, [gameState]);
-
-  // ── Login ────────────────────────────────────────────────────────────────
-
-  if (!user) {
-    return (
-      <div id="login-screen">
-        <h1 id="login-title" data-text="VOID RUNNER">VOID RUNNER</h1>
-        <form id="login-form" onSubmit={handleLogin}>
-          <input
-            type="text"
-            placeholder="PILOT USERNAME"
-            value={usernameInput}
-            onChange={(e) => setUsernameInput(e.target.value)}
-          />
-          <button type="submit" className="btn">INITIALIZE SESSION</button>
-        </form>
+  if (!user) return <div className="login-layout">
+    <section className="login-story">
+      <Brand />
+      <div>
+        <p className="eyebrow">Low-altitude exploration</p>
+        <h1>Beyond<br />known airspace.</h1>
+        <p className="lead">One craft. Uncharted terrain.<br />Find your line across a new world.</p>
       </div>
-    );
-  }
+      <span className="label">Procedural worlds / Precision flight</span>
+      <div className="login-orbit" aria-hidden="true" />
+    </section>
+    <main className="login-entry">
+      <form className="entry-form" onSubmit={e => { e.preventDefault(); if (callsign.trim()) { setUser(PersistenceService.login(callsign.trim())); setScreen('mission'); } }}>
+        <p className="eyebrow">Pilot access</p>
+        <h2>Prepare for departure.</h2>
+        <p className="muted">Enter a callsign to create or resume your local pilot profile.</p>
+        <label htmlFor="callsign">Callsign</label>
+        <input id="callsign" autoComplete="username" maxLength={24} required value={callsign} onChange={e => setCallsign(e.target.value)} placeholder="Your pilot name" />
+        <Button variant="primary" type="submit" disabled={!callsign.trim()}>Continue <span aria-hidden="true">↗</span>
+        </Button>
+        <p className="fineprint">No account or password required. Progress is stored in this browser when local storage is available.</p>
+      </form>
+      <span className="login-footer">VOID RUNNER / FLIGHT OPERATIONS</span>
+    </main>
+  </div>;
 
-  // ── Main app ─────────────────────────────────────────────────────────────
-
-  const statusText = stats.statusMessage || resourceAlert || (discovery.visible ? `ENTERING ${discovery.name}` : '');
-  const statusClass = stats.statusMessage ? 'status--plasma' : resourceAlert ? 'status--warning' : 'status--biome';
-
-  return (
-    <div id="app-root">
-      <div id="game-canvas-container" ref={containerRef} />
-
-      {/* ── Menu ──────────────────────────────────────────────────────── */}
-      {gameState === 'menu' && (
-        <div id="menu-screen" className="overlay">
-          <h1>Greetings, {user.username}</h1>
-          <p className="credits">TOTAL CREDITS: {user.totalPoints}</p>
-          <div id="menu-actions">
-            <button className="btn" onClick={startGame}>START MISSION</button>
-            <button className="btn" onClick={() => setGameState('shop')}>HANGAR (SHOP)</button>
-            <button className="btn btn--danger" onClick={handleLogout}>LOGOUT</button>
+  const level = user.upgrades.fuelEfficiency;
+  const cost = CONFIG.upgrades.costs[level + 1];
+  const saving = (n: number) => Math.round(n * CONFIG.fuel.upgradeEfficiency * 100);
+  const activeLivery = LIVERIES.find(p => p.skin === user.upgrades.skin && p.accentColor === user.upgrades.accentColor)?.name ?? 'Custom';
+  return <>
+    {screen === 'playing' ? <main className="flight">
+      <div className="flight-canvas" ref={container} />
+      <div className="flight-vignette" />
+      <div className="flight-top">
+        <div>
+          <p className="eyebrow">{world.name} / {world.code}</p>
+          <p className="region">{region}</p>
+        </div>
+        <Button onClick={() => pause(true)}>Pause <kbd>Esc</kbd>
+        </Button>
+      </div>
+      <div ref={reticle} className="flight-reticle" aria-hidden="true">
+        <i />
+        <b />
+      </div>
+      {!ready && <div className="flight-loading" role="status">Preparing terrain…</div>}
+      <div className="flight-warning" role="status">{stats.warning || stats.statusMessage}</div>
+      <div className="flight-bottom">
+        <div className="instrument-cluster">
+          <Metric label="Airspeed" value={number(stats.speed)} unit="km/h" />
+          <Metric label="Ground clearance" value={number(Math.max(0, stats.clearance))} unit="m" />
+          <span className="flight-mode">{stats.boosting ? 'Boost active' : 'Cruise'}</span>
+        </div>
+        <div className="flight-resources">
+          <div className="flight-altitude">Altitude <span>{number(stats.alt)} m</span>
+          </div>
+          {CONFIG.fuel.enabled && <label>Plasma reserve <span>{Math.max(0, Math.round(stats.fuel / stats.maxFuel * 100))}%</span>
+            <meter min="0" max={stats.maxFuel} low={stats.maxFuel * .25} value={Math.max(0, stats.fuel)} />
+          </label>}
+          <div className="flight-totals">
+            <span>{(stats.dist / 1000).toFixed(2)} km</span>
+            <span>{number(stats.points)} cr</span>
           </div>
         </div>
-      )}
-
-      {/* ── Hangar / Shop ─────────────────────────────────────────────── */}
-      {gameState === 'shop' && (
-        <div id="hangar-screen" className="overlay">
-          <button id="hangar-back" className="btn-back" onClick={() => setGameState('menu')}>
-            &larr; BACK
-          </button>
-
-          <div id="hangar-header">
-            <h3>SHIP HANGAR</h3>
-            <p className="credits">{user.totalPoints} CREDITS</p>
-          </div>
-
-          <div id="hangar-layout">
-            <div id="ship-preview-panel">
-              <ShipPreview skinColor={user.upgrades.skin} accentColor={user.upgrades.accentColor ?? '#ff0000'} width={480} height={420} />
-            </div>
-
-            <div id="hangar-upgrades">
-              {/* Upgrade cards */}
-              {([
-                { id: 'fuel-efficiency', key: 'fuelEfficiency' as keyof Upgrades, label: 'PLASMA EFFICIENCY', desc: 'Reduces fuel drain per level' },
-                { id: 'hull-reinforcement', key: 'maxHealth' as keyof Upgrades, label: 'HULL REINFORCEMENT', desc: 'Increases max hull points' },
-              ] as const).map(({ id, key, label, desc }) => {
-                const level = user.upgrades[key] as number;
-                const isMaxed = level >= 5;
-                return (
-                  <div key={id} className="shop-card">
-                    <div className="shop-card__header">
-                      <h3>{label}</h3>
-                      <span className="shop-card__desc">{desc}</span>
-                    </div>
-                    <div className="shop-card__level">
-                      <div className="level-pips">
-                        {Array.from({ length: 5 }, (_, i) => (
-                          <div key={i} className={`pip${i < level ? ' pip--filled' : ''}`} />
-                        ))}
-                      </div>
-                      <span className="level-label">LVL {level}/5</span>
-                    </div>
-                    {isMaxed ? (
-                      <p className="maxed">FULLY UPGRADED</p>
-                    ) : (
-                      <button className="btn--shop" onClick={() => buyUpgrade(key)}>
-                        UPGRADE — {UPGRADE_COSTS[level + 1].toLocaleString()} CR
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-
-              {/* Paint card */}
-              <div className="shop-card">
-                <div className="shop-card__header">
-                  <h3>SHIP LIVERY</h3>
-                  <span className="shop-card__desc">
-                    {PALETTE_OPTIONS.find(p => p.skinColor === user.upgrades.skin)?.name || 'Custom'}
-                  </span>
-                </div>
-                <div id="palette-grid">
-                  {PALETTE_OPTIONS.map(palette => {
-                    const isSelected = user.upgrades.skin === palette.skinColor;
-                    return (
-                      <div
-                        key={palette.skinColor}
-                        className={`palette-swatch${isSelected ? ' palette-swatch--selected' : ''}`}
-                        onClick={() => changePalette(palette.skinColor, palette.accentColor)}
-                        title={palette.name}
-                      >
-                        <div className="palette-swatch__top" style={{ backgroundColor: palette.skinColor }} />
-                        <div className="palette-swatch__bottom" style={{ backgroundColor: palette.accentColor }} />
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          </div>
+      </div>
+      {paused && <Modal title="Flight paused" onClose={() => pause(false)}>
+        <p className="muted">{world.name} · {world.code}</p>
+        <Controls />
+        <div className="dialog-actions">
+          <Button variant="primary" onClick={() => pause(false)}>Resume flight</Button>
+          <Button onClick={() => finish.current('Flight ended by pilot')}>End flight & bank credits</Button>
         </div>
-      )}
-
-      {/* ── Playing HUD ───────────────────────────────────────────────── */}
-      {gameState === 'playing' && (
-        <>
-          <div id="hud-overlay">
-            <div id="hud-left-stats">
-              {/* HULL INTEGRITY bar hidden — health is never damaged yet.
-                  Restore alongside the planned hull-damage feature (see TODO.md). */}
-              <div id="fuel-section">
-                <div className="hud-label">PLASMA RESERVE <span className="hud-value">{stats.fuel}/{stats.maxFuel}</span></div>
-                <div id="fuel-bar" className="hud-bar">
-                  <div id="fuel-bar-fill" style={{ width: `${(stats.fuel / stats.maxFuel) * 100}%` }} />
-                </div>
-              </div>
-            </div>
-
-            <div id="hud-center-status">
-              {stats.warning && (
-                <div id="hud-warning" key={stats.warning}>{stats.warning}</div>
-              )}
-              {!stats.warning && statusText && (
-                <div id="hud-status-message" className={statusClass} key={statusText}>
-                  {statusText}
-                </div>
-              )}
-            </div>
-
-            <div id="hud-right-stats">
-              <div id="hud-points">{stats.points.toLocaleString()} PTS</div>
-              <div id="hud-speed">SPD: {stats.speed} km/h</div>
-              <div id="hud-altitude">ALT: {stats.alt} m</div>
-              <div id="hud-distance">DST: {stats.dist} m</div>
-            </div>
-          </div>
-
-          <div id="crosshair">+</div>
-
-          {stats.warning && <div id="warning-vignette" />}
-          {stats.isCrashing && <div id="crash-flash-overlay" />}
-
-          {/* ── Pause overlay ─────────────────────────────────────────── */}
-          {isPaused && (
-            <div id="pause-overlay" className="overlay">
-              <h1>MISSION PAUSED</h1>
-              <p className="pause-subtitle">Press ESC to resume</p>
-
-              <div id="pause-help-layout">
-                <div id="pause-controls-section">
-                  <h2 className="pause-section-title">FLIGHT CONTROLS</h2>
-                  <table className="controls-table">
-                    <tbody>
-                      {([
-                        ['W / \u2191', 'Pitch up + thrust boost'],
-                        ['S / \u2193', 'Pitch down'],
-                        ['A / \u2190', 'Roll left'],
-                        ['D / \u2192', 'Roll right'],
-                        ['Q', 'Yaw left (rudder)'],
-                        ['E', 'Yaw right (rudder)'],
-                        ['ESC', 'Pause / Resume'],
-                      ] as [string, string][]).map(([key, desc]) => (
-                        <tr key={key}>
-                          <td>{key}</td>
-                          <td>{desc}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-
-                <div id="pause-tips-section">
-                  <h2 className="pause-section-title">HOW TO SURVIVE</h2>
-                  <div id="pause-tips-list">
-                    <div>
-                      <span className="tip-label--plasma">PLASMA BEAMS</span><br />
-                      Cyan beams shoot up from ground stations. Fly through them to refuel.
-                      The closer you fly to the base, the more plasma you collect.
-                      Beams expire after 30 seconds — don't wait too long.
-                    </div>
-                    <div>
-                      <span className="tip-label--danger">ALTITUDE</span><br />
-                      Stay between 15m and 120m. Too low triggers crash warnings.
-                      Above 120m drains plasma 4x faster. Above 200m is a 3-second death sentence.
-                    </div>
-                    <div>
-                      <span className="tip-label--speed">SPEED</span><br />
-                      Diving builds speed, climbing bleeds it. Hold W during climbs for a thrust boost.
-                      At high speed, controls stiffen — plan your dives carefully.
-                    </div>
-                    <div>
-                      <span className="tip-label--banking">BANKING</span><br />
-                      Roll into turns — the ship automatically yaws in the roll direction.
-                      You rarely need Q/E for normal flying.
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <button className="btn" style={{ marginTop: '40px' }} onClick={togglePause}>RESUME MISSION</button>
-            </div>
-          )}
-        </>
-      )}
-
-      {/* ── Game Over ─────────────────────────────────────────────────── */}
-      {gameState === 'gameOver' && (
-        <div id="game-over-screen" className="overlay">
-          <h1>MISSION FAILED</h1>
-          <p className="death-reason">{gameOverReason}</p>
-          <div id="game-over-summary">
-            <div className="points">{stats.points.toLocaleString()}</div>
-            <div className="label">UNITS RECOVERED</div>
-          </div>
-          <button className="btn" onClick={() => setGameState('menu')}>RETURN TO COMMAND</button>
+        <p className="fineprint">Ending the flight saves earned credits and opens the flight report.</p>
+      </Modal>}
+    </main> : <div className="app-shell">
+      <header className="app-header">
+        <Brand />
+        <nav aria-label="Primary">
+          <Button variant="quiet" aria-current={screen === 'mission' ? 'page' : undefined} onClick={() => { setScreen('mission'); setNotice(''); }}>Mission</Button>
+          <Button variant="quiet" aria-current={screen === 'hangar' ? 'page' : undefined} onClick={() => { setScreen('hangar'); setNotice(''); }}>Hangar</Button>
+        </nav>
+        <div className="pilot">
+          <span>{user.username}<small>{number(user.totalPoints)} credits</small>
+          </span>
+          <Button variant="quiet" onClick={logout}>Switch pilot</Button>
         </div>
-      )}
-    </div>
-  );
-};
-
-export default App;
+      </header>
+      <main className="workspace">
+        <div className="page-heading">
+          <div>
+            <p className="eyebrow">{screen === 'hangar' ? 'Aircraft & equipment' : screen === 'result' ? 'Post-flight assessment' : 'Flight operations'}</p>
+            <h1 ref={heading} tabIndex={-1}>{screen === 'hangar' ? 'Your aircraft.' : screen === 'result' ? 'Flight report.' : 'Next departure.'}</h1>
+          </div>
+          <Button variant="quiet" onClick={() => setManual(true)}>Flight manual ↗</Button>
+        </div>
+        {error && <p className="message message--error" role="alert">{error}</p>}<div className="sr-only" role="status">{notice}</div>
+        {screen === 'mission' && <div className="mission-grid">
+          <section className="panel destination">
+            <WorldArt world={world} />
+            <div className="panel-body">
+              <div className="section-heading">
+                <div>
+                  <p className="eyebrow">Selected destination</p>
+                  <h2>{world.name}</h2>
+                </div>
+                <span className="tag">{world.kind}</span>
+              </div>
+              <p className="muted">{world.description}</p>
+              <div className="destination-specs">
+                <Metric label="Atmosphere" value={world.atmosphereLabel} />
+                <Metric label="Surface regions" value={world.terrain.regions.join(' / ')} />
+              </div>
+              <div className="destination-actions">
+                <Button variant="primary" onClick={launch}>Launch flight <span aria-hidden="true">↗</span>
+                </Button>
+                <Button onClick={nextWorld}>New destination</Button>
+              </div>
+            </div>
+          </section>
+          <aside className="mission-aside">
+            <section className="panel panel-body">
+              <p className="eyebrow">Flight readiness</p>
+              <h2>Scout / 01</h2>
+              <p className="muted">Low-altitude survey craft</p>
+              <div className="readiness-row">
+                <span>Livery</span>
+                <strong>{activeLivery}</strong>
+              </div>
+              <div className="readiness-row">
+                <span>Drive efficiency</span>
+                <strong>Level {level} / 5</strong>
+              </div>
+              <Button className="full-width" onClick={() => setScreen('hangar')}>Configure aircraft →</Button>
+            </section>
+            <section className="panel panel-body">
+              <h3>Revisit a world</h3>
+              <p className="muted">Same code, same landscape. Save this code to return to this destination.</p>
+              <form onSubmit={applyCode}>
+                <label htmlFor="world-code">World code <small>Generator v{world.version}</small>
+                </label>
+                <div className="inline-field">
+                  <input id="world-code" value={code} maxLength={8} spellCheck={false} autoComplete="off" aria-invalid={!!codeError} aria-describedby={codeError ? 'code-error' : undefined} onChange={e => setCode(e.target.value.toUpperCase())} />
+                  <Button type="submit">Load</Button>
+                </div>
+                {codeError && <p id="code-error" className="field-error" role="alert">{codeError}</p>}
+              </form>
+            </section>
+            <p className="aside-note">Stay low. Read the terrain. Bank credits through distance{CONFIG.fuel.enabled ? ' and plasma pickups' : ''}.</p>
+          </aside>
+        </div>}
+        {screen === 'hangar' && <div className="hangar-grid">
+          <section className="panel aircraft-panel">
+            <div className="panel-body section-heading">
+              <div>
+                <p className="eyebrow">Survey platform</p>
+                <h2>Scout / 01</h2>
+              </div>
+              <span className="tag">{activeLivery}</span>
+            </div>
+            <PreviewBoundary>
+              <ShipPreview skinColor={user.upgrades.skin} accentColor={user.upgrades.accentColor} height={350} />
+            </PreviewBoundary>
+            <div className="panel-body">
+              <div className="section-heading">
+                <h3>Hull finish</h3>
+                <span className="muted">Included</span>
+              </div>
+              <div className="liveries">{LIVERIES.map(p => <button key={p.name} className="livery" aria-pressed={activeLivery === p.name} onClick={() => { save({ ...user, upgrades: { ...user.upgrades, skin: p.skin, accentColor: p.accentColor } }); setNotice(p.name + ' finish applied.'); }}>
+                <span className="swatch" style={{ background: 'linear-gradient(135deg, ' + p.skin + ' 65%, ' + p.accentColor + ' 65%)' }} />{p.name}</button>)}</div>
+            </div>
+          </section>
+          <aside className="mission-aside">
+            <section className="panel panel-body">
+              <div className="section-heading">
+                <p className="eyebrow">Propulsion module</p>
+                <span className="tag">{level} / 5</span>
+              </div>
+              <h2>Drive efficiency</h2>
+              <p className="muted">Reduce plasma consumption without changing how your aircraft handles.</p>
+              <div className="upgrade-levels" aria-label={'Level ' + level + ' of 5'}>{[1, 2, 3, 4, 5].map(n => <span key={n} className={n <= level ? 'filled' : ''} />)}</div>
+              <div className="upgrade-comparison">
+                <Metric label="Current reduction" value={saving(level)} unit="%" />{level < 5 && <Metric label="Next reduction" value={saving(level + 1)} unit="%" />}</div>
+              <Button variant="primary" className="full-width" disabled={level === 5 || !CONFIG.fuel.enabled || user.totalPoints < cost} onClick={() => { if (level >= 5 || user.totalPoints < cost) return; save({ ...user, totalPoints: user.totalPoints - cost, upgrades: { ...user.upgrades, fuelEfficiency: level + 1 } }); setNotice('Drive efficiency upgraded to level ' + (level + 1) + '.'); }}>{level === 5 ? 'Fully upgraded' : 'Upgrade · ' + number(cost) + ' cr'}</Button>
+              <p className="fineprint">{!CONFIG.fuel.enabled ? 'Plasma is disabled for this build.' : level === 5 ? 'Maximum drive efficiency installed.' : user.totalPoints < cost ? number(cost - user.totalPoints) + ' more credits required.' : 'Balance after upgrade: ' + number(user.totalPoints - cost) + ' credits.'}</p>
+            </section>
+            <section className="panel panel-body">
+              <h3>Designed for exploration</h3>
+              <p className="muted">Bank into turns, brake before a ridge, and boost through open terrain. Hull contact ends the flight.</p>
+              <Button onClick={() => setScreen('mission')}>Return to mission →</Button>
+            </section>
+          </aside>
+        </div>}
+        {screen === 'result' && <section className="panel report">
+          <div className="report-visual">
+            <WorldArt world={world} />
+            <div className="panel-body">
+              <p className="eyebrow">Destination</p>
+              <h2>{world.name}</h2>
+              <p className="mono muted">{world.code}</p>
+            </div>
+          </div>
+          <div className="report-content">
+            <span className="tag">Flight complete</span>
+            <h2>{reason === 'Flight ended by pilot' ? 'Back on the ground.' : 'Flight concluded.'}</h2>
+            <p className="muted">{reason.toLowerCase().replace(/^./, s => s.toUpperCase())}</p>
+            <div className="report-metrics">
+              <Metric label="Distance covered" value={(stats.dist / 1000).toFixed(2)} unit="km" />
+              <Metric label="Credits earned" value={'+' + number(earned)} />
+              <Metric label="Available balance" value={number(user.totalPoints)} unit="cr" />
+            </div>
+            <div className="dialog-actions">
+              <Button variant="primary" onClick={launch}>Fly this world again ↗</Button>
+              <Button onClick={() => { nextWorld(); setScreen('mission'); }}>Explore a new world</Button>
+              <Button variant="quiet" onClick={() => setScreen('hangar')}>Review aircraft →</Button>
+            </div>
+          </div>
+        </section>}
+      </main>
+      <footer className="app-footer">
+        <span>VOID RUNNER <span className="footer-divider">/</span> Flight division</span>
+        <span>Local pilot profile · World generator v{world.version}</span>
+      </footer>
+    </div>}
+    {manual && <Modal title="Flight manual" onClose={() => setManual(false)}>
+      <p className="muted">The aircraft advances automatically. Bank to turn and use pitch to follow the terrain.</p>
+      <Controls />
+      <p className="fineprint">Maintain ground clearance and stay below {CONFIG.altitude.warningThreshold} m altitude. Above {CONFIG.altitude.criticalThreshold} m, you have {CONFIG.altitude.criticalTimeout} seconds to descend. Terrain contact ends the flight.{CONFIG.fuel.enabled && ' Collect plasma markers to replenish fuel and earn credits.'} The flight marker shows your heading; weapons are not installed.</p>
+      <Button variant="primary" onClick={() => setManual(false)}>Understood</Button>
+    </Modal>}
+  </>;
+}

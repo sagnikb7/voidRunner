@@ -24,6 +24,7 @@ export class ShipController {
 
   // Cached per-frame vector — allocated once, mutated each update() to avoid GC pressure
   private _forward = new THREE.Vector3();
+  private _right = new THREE.Vector3();
 
   constructor(upgrades: Upgrades) {
     this.shipModel = new ShipModel(upgrades.skin, upgrades.accentColor);
@@ -32,25 +33,25 @@ export class ShipController {
   }
 
   // Bound listener references — kept so they can be removed in dispose()
-  private onKeyDown = (e: KeyboardEvent) => { this.keys[e.key] = true; };
-  private onKeyUp   = (e: KeyboardEvent) => { this.keys[e.key] = false; };
+  private onKeyDown = (e: KeyboardEvent) => {
+    if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
+    this.keys[e.key.toLowerCase()] = true;
+  };
+  private onKeyUp = (e: KeyboardEvent) => { this.keys[e.key.toLowerCase()] = false; };
+  public resetInputs = () => { this.keys = {}; };
 
   private setupInputs() {
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', this.resetInputs);
   }
 
   /** Remove input listeners and free the ship mesh's GPU resources. */
   public dispose() {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
-    this.group.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) {
-        obj.geometry.dispose();
-        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-        mats.forEach((m) => m.dispose());
-      }
-    });
+    window.removeEventListener('blur', this.resetInputs);
+    this.shipModel.dispose();
   }
 
   public update(dtScale: number = 1) {
@@ -58,20 +59,21 @@ export class ShipController {
     const { gravity } = speed;
 
     // Pitch: W (pull up) = -1, S (push down) = 1
-    const pIn = (this.keys.w || this.keys.ArrowUp) ? -1 : (this.keys.s || this.keys.ArrowDown) ? 1 : 0;
+    const pIn = (this.keys.w || this.keys.arrowup) ? -1 : (this.keys.s || this.keys.arrowdown) ? 1 : 0;
 
     // Roll: A (roll left) = -1, D (roll right) = 1
-    const rIn = (this.keys.a || this.keys.ArrowLeft) ? -1 : (this.keys.d || this.keys.ArrowRight) ? 1 : 0;
+    const rIn = (this.keys.a || this.keys.arrowleft) ? -1 : (this.keys.d || this.keys.arrowright) ? 1 : 0;
     // Rudder (Yaw): Q (yaw left) = 1, E (yaw right) = -1
     const yIn = (this.keys.q) ? 1 : (this.keys.e) ? -1 : 0;
 
     // Thruster Glow — idle pulse keeps engine visibly "running", W boosts to full.
     // Yaw input dims one thruster and brightens the opposite (differential thrust).
-    const isThrusting = !!(this.keys.w || this.keys.ArrowUp);
+    const isThrusting = !!(this.keys.shift || (shipControls.legacyPitchBoost && pIn < 0));
     this.isThrusting = isThrusting;
     const idleGlow = shipGlow.idleBase + Math.sin(Date.now() * shipGlow.idleFrequency) * shipGlow.idleAmplitude;
     const baseGlow  = isThrusting ? shipGlow.thrustTarget : idleGlow;
-    const lerpRate  = isThrusting ? shipGlow.thrustLerp : shipGlow.fadeLerp;
+    const lerpRate = 1 - Math.pow(1 - (isThrusting ? shipGlow.thrustLerp : shipGlow.fadeLerp), dtScale);
+    this.shipModel.setControlSurfaces(pIn, rIn, dtScale);
 
     // yIn > 0 (Q = yaw left)  → right thruster brightens, left dims
     // yIn < 0 (E = yaw right) → left thruster brightens, right dims
@@ -89,10 +91,10 @@ export class ShipController {
     const isDiving = forward.y < -0.1;
 
     // "W" also adds thrust
-    const throttle = (this.keys.w || this.keys.ArrowUp) ? speed.accelRate * speed.throttleMultiplier : 0;
+    const throttle = isThrusting ? speed.accelRate * speed.throttleMultiplier : 0;
 
     if (isDiving) {
-        this.currentSpeed += (speed.accelRate + (Math.abs(forward.y) * speed.gravityImpact)) * dtScale;
+        this.currentSpeed += (speed.accelRate + throttle + (Math.abs(forward.y) * speed.gravityImpact)) * dtScale;
     } else if (isClimbing) {
         this.currentSpeed -= ((speed.decelRate + (forward.y * speed.gravityImpact)) - throttle) * dtScale;
     } else {
@@ -101,6 +103,7 @@ export class ShipController {
         this.currentSpeed += throttle * dtScale;
     }
 
+    if (this.keys[' ']) this.currentSpeed += (speed.min - this.currentSpeed) * (1 - Math.pow(1 - shipControls.airbrakeDrag, dtScale));
     this.currentSpeed = THREE.MathUtils.clamp(this.currentSpeed, speed.min, speed.max);
 
     // Agility Logic: Harder to turn at extreme high speeds
@@ -120,13 +123,15 @@ export class ShipController {
     this.angularVelocity.roll += rIn * rollTorque * dtScale;
 
     // Yaw from rudder input + induced yaw from banking
-    const inducedYaw = this.angularVelocity.roll * bankingYawInfluence;
+    // World-space bank produces a sustained turn, even once roll input stops.
+    const inducedYaw = -this._right.set(1, 0, 0).applyQuaternion(this.group.quaternion).y * bankingYawInfluence;
     this.angularVelocity.yaw += (yIn * yawTorque + inducedYaw) * dtScale;
 
     // Apply damping - air resistance slows rotations
-    this.angularVelocity.pitch *= shipControls.damping;
-    this.angularVelocity.roll *= shipControls.damping;
-    this.angularVelocity.yaw *= shipControls.damping;
+    const damping = Math.pow(shipControls.damping, dtScale);
+    this.angularVelocity.pitch *= damping;
+    this.angularVelocity.roll *= damping;
+    this.angularVelocity.yaw *= damping;
 
     // Apply angular velocities to actual ship rotation
     this.group.rotateX(this.angularVelocity.pitch * dtScale);
@@ -134,6 +139,7 @@ export class ShipController {
     this.group.rotateY(this.angularVelocity.yaw * dtScale);
 
     // Constant forward movement in local forward direction
+    forward.set(0, 0, 1).applyQuaternion(this.group.quaternion);
     this.group.position.add(forward.multiplyScalar(this.currentSpeed * shipControls.forwardScale * dtScale));
 
     // Reduced gravity for better flight feel

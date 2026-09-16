@@ -21,23 +21,39 @@ export const ShipPreview: React.FC<ShipPreviewProps> = ({
   const mouseRef = useRef({ down: false, x: 0, y: 0 });
   const rotationRef = useRef({ x: 0, y: 0 });
   const animationRef = useRef<number>();
+  const renderRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     if (!containerRef.current) return;
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
     // Setup scene
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x0a0a0a);
+    scene.background = new THREE.Color(0x171e22);
     sceneRef.current = scene;
 
     // Setup camera
     const camera = new THREE.PerspectiveCamera(50, width / height, 0.1, 1000);
-    camera.position.set(8, 4, 12);
+    camera.position.set(13, 7, 20);
     camera.lookAt(0, 0, 0);
     // Setup renderer
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setSize(width, height);
-    renderer.setPixelRatio(window.devicePixelRatio);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderRef.current = () => renderer.render(scene, camera);
+    const resize = new ResizeObserver(() => {
+      const actualWidth = containerRef.current?.clientWidth || width;
+      camera.aspect = actualWidth / height;
+      const halfFov = THREE.MathUtils.degToRad(camera.fov / 2);
+      const fitAngle = Math.min(halfFov, Math.atan(Math.tan(halfFov) * camera.aspect));
+      camera.position.set(8, 4, 12).normalize().multiplyScalar(7 / Math.sin(fitAngle));
+      camera.lookAt(0, 0, 0);
+      camera.updateProjectionMatrix();
+      renderer.setSize(actualWidth, height);
+      renderer.render(scene, camera);
+    });
+    resize.observe(containerRef.current);
     containerRef.current.appendChild(renderer.domElement);
 
     // Lighting
@@ -48,11 +64,11 @@ export const ShipPreview: React.FC<ShipPreviewProps> = ({
     keyLight.position.set(5, 10, 7);
     scene.add(keyLight);
 
-    const fillLight = new THREE.DirectionalLight(0x00ffff, 0.7);
+    const fillLight = new THREE.DirectionalLight(0xaabccc, 0.6);
     fillLight.position.set(-5, 5, -5);
     scene.add(fillLight);
 
-    const rimLight = new THREE.DirectionalLight(0x00ffff, 0.5);
+    const rimLight = new THREE.DirectionalLight(0xd4c5a5, 0.4);
     rimLight.position.set(0, -5, -10);
     scene.add(rimLight);
 
@@ -68,13 +84,13 @@ export const ShipPreview: React.FC<ShipPreviewProps> = ({
     // scene.add(gridHelper);
 
     // Mouse controls
-    const handleMouseDown = (e: MouseEvent) => {
+    const handleMouseDown = (e: PointerEvent) => {
       mouseRef.current.down = true;
       mouseRef.current.x = e.clientX;
       mouseRef.current.y = e.clientY;
     };
 
-    const handleMouseMove = (e: MouseEvent) => {
+    const handleMouseMove = (e: PointerEvent) => {
       if (!mouseRef.current.down) return;
 
       const deltaX = e.clientX - mouseRef.current.x;
@@ -95,16 +111,17 @@ export const ShipPreview: React.FC<ShipPreviewProps> = ({
     };
 
     const canvas = renderer.domElement;
-    canvas.addEventListener('mousedown', handleMouseDown);
-    window.addEventListener('mousemove', handleMouseMove);
-    window.addEventListener('mouseup', handleMouseUp);
+    canvas.addEventListener('pointerdown', handleMouseDown);
+    window.addEventListener('pointermove', handleMouseMove);
+    window.addEventListener('pointerup', handleMouseUp);
+    window.addEventListener('pointercancel', handleMouseUp);
 
     // Animation loop
     const animate = () => {
       if (!shipModelRef.current) return;
 
       // Auto-rotate if not dragging
-      if (!mouseRef.current.down) {
+      if (!mouseRef.current.down && !reducedMotion.matches && document.activeElement !== containerRef.current) {
         rotationRef.current.y += 0.003;
       }
 
@@ -113,7 +130,7 @@ export const ShipPreview: React.FC<ShipPreviewProps> = ({
       shipModelRef.current.group.rotation.x = rotationRef.current.x;
 
       // Gentle bobbing animation
-      shipModelRef.current.group.position.y = Math.sin(Date.now() * 0.001) * 0.2;
+      shipModelRef.current.group.position.y = 0;
 
       // Pulse engine glow
       const pulse = Math.sin(Date.now() * 0.002) * 0.5 + 2.5;
@@ -129,13 +146,19 @@ export const ShipPreview: React.FC<ShipPreviewProps> = ({
       if (animationRef.current) {
         cancelAnimationFrame(animationRef.current);
       }
-      canvas.removeEventListener('mousedown', handleMouseDown);
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
+      canvas.removeEventListener('pointerdown', handleMouseDown);
+      window.removeEventListener('pointermove', handleMouseMove);
+      window.removeEventListener('pointerup', handleMouseUp);
+      window.removeEventListener('pointercancel', handleMouseUp);
+      resize.disconnect();
+      shipModelRef.current?.dispose();
+      shipModelRef.current = null;
+      renderRef.current = null;
       if (containerRef.current && renderer.domElement.parentNode) {
         containerRef.current.removeChild(renderer.domElement);
       }
       renderer.dispose();
+      renderer.forceContextLoss();
     };
   }, [width, height]); // Only re-initialize if size changes
 
@@ -145,6 +168,7 @@ export const ShipPreview: React.FC<ShipPreviewProps> = ({
 
     // Remove old ship
     sceneRef.current.remove(shipModelRef.current.group);
+    shipModelRef.current.dispose();
 
     // Create new ship with new color
     const newShip = new ShipModel(skinColor, accentColor);
@@ -152,12 +176,20 @@ export const ShipPreview: React.FC<ShipPreviewProps> = ({
     newShip.group.rotation.copy(shipModelRef.current.group.rotation);
     sceneRef.current.add(newShip.group);
     shipModelRef.current = newShip;
+    renderRef.current?.();
   }, [skinColor, accentColor]);
 
   return (
     <div id="ship-preview-wrapper">
-      <div id="ship-preview-canvas" ref={containerRef} />
-      <div id="ship-preview-hint">DRAG TO ROTATE</div>
+      <div id="ship-preview-canvas" ref={containerRef} tabIndex={0} role="group" aria-label="Aircraft preview. Drag or use arrow keys to rotate." onKeyDown={e => {
+        if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+        e.preventDefault();
+        if (e.key === 'ArrowLeft') rotationRef.current.y -= .15;
+        if (e.key === 'ArrowRight') rotationRef.current.y += .15;
+        if (e.key === 'ArrowUp') rotationRef.current.x = Math.max(-Math.PI / 3, rotationRef.current.x - .1);
+        if (e.key === 'ArrowDown') rotationRef.current.x = Math.min(Math.PI / 3, rotationRef.current.x + .1);
+      }} />
+      <div id="ship-preview-hint">DRAG OR USE ARROW KEYS TO ROTATE</div>
     </div>
   );
 };

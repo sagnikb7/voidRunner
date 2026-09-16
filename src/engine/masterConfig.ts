@@ -4,6 +4,7 @@
 
 import lightConfig   from './ModuleConfigs/lightConfig';
 import terrainConfig from './ModuleConfigs/terrainConfig';
+import skyConfig from './ModuleConfigs/skyConfig';
 
 const masterConfig = {
 
@@ -18,6 +19,8 @@ const masterConfig = {
   // Plasma is consumed every frame. Flying too high drains it faster.
   // upgradeEfficiency reduces drain by 10% per level.
   fuel: {
+    enabled: true,            // Independent survival module; disable for future combat modes.
+    boostDrainMultiplier: 1.6,
     max: 100,
     drainRate: 0.04,           // base plasma consumed per frame-tick
     upgradeEfficiency: 0.1,    // 10% drain reduction per upgrade level
@@ -50,9 +53,11 @@ const masterConfig = {
     rollTorque: 0.0035,     // A/D roll responsiveness
     yawTorque: 0.0008,      // Q/E rudder responsiveness
     bankingYaw: 0.0015,     // auto-yaw induced by rolling (coordinated turn)
-    noseDip: 0.00025,       // constant downward pitch — requires active piloting
+    noseDip: 0.000035,      // Gentle drift; leaves room for deliberate aiming.
+    legacyPitchBoost: false,
+    airbrakeDrag: 0.04,
     damping: 0.88,          // 0.88 = 12% rotation decay per frame (air resistance)
-    agilityReduction: 0.5,  // at max speed, controls are 50% stiffer
+    agilityReduction: 0.3,  // Keep aiming authority at high speed.
     forwardScale: 0.01,     // converts speed to position movement per tick
     gravityScale: 0.15,     // scales gravity for flight feel (lower = floatier)
   },
@@ -74,7 +79,8 @@ const masterConfig = {
   // FOV widens at high speed for a sense of velocity (fov → maxFov).
   camera: {
     fov: 75,                // base field of view (degrees)
-    maxFov: 90,             // FOV at max speed
+    maxFov: 83,             // Restrained acceleration zoom preserves aiming readability.
+    aimDistance: 180,       // Boresight convergence distance for future weapons.
     near: 0.1,              // near clipping plane
     far: 3000,              // far clipping plane — matches fog fade
     pixelRatioCap: 1.5,     // caps devicePixelRatio for performance
@@ -126,6 +132,7 @@ const masterConfig = {
 
   // ── Visuals ────────────────────────────────────────────────────────────────
   visuals: {
+    atmosphere: skyConfig,
 
     // ── Lighting ──────────────────────────────────────────────────────────────
     // Defined in ModuleConfigs/lightConfig.ts — edit there to tune sun, presets, intensity walk.
@@ -133,15 +140,10 @@ const masterConfig = {
 
     // Bloom post-processing — glow effect that intensifies at high speed
     bloom: {
-      baseStrength: 0.8,    // bloom at idle
-      speedBoost: 0.6,      // added bloom at max speed (total: 0.8 + 0.6 = 1.4)
+    baseStrength: 0.35,   // Preserve facets; let plasma carry the glow.
+    speedBoost: 0.15,
       radius: 0.3,          // blur spread
       threshold: 0.8,       // brightness cutoff for bloom
-    },
-
-    // Exponential fog — fades distant terrain to black
-    fog: {
-      density: 0.0009,      // higher = thicker fog, shorter visibility
     },
 
     // Collectible particle burst — cyan sparkles that fly toward ship on fuel pickup
@@ -176,73 +178,6 @@ const masterConfig = {
 
     // ── Sky ───────────────────────────────────────────────────────────────────
 
-    // Background starfield — procedural points on a sphere around the camera
-    stars: {
-      minCount: 500,        // minimum stars (sparse sky)
-      maxExtraCount: 1500,  // random extra stars (total: 500–2000)
-      clumpCount: 6,        // number of star cluster focal points
-      clumpSpreadMin: 0.3,  // tightest cluster grouping (radians)
-      clumpSpreadRange: 0.5,// random extra spread per cluster
-      clusterChance: 0.45,  // 45% of stars cluster around focal points
-      minRadius: 850,       // closest star distance from camera
-      radiusRange: 350,     // random extra distance (850–1200)
-      horizonCutoff: -40,   // stars below this Y are culled (below terrain)
-      layers: [             // three size tiers — smaller stars are more common
-        { size: 2.0, ratio: 0.6 },  // 60% tiny
-        { size: 3.5, ratio: 0.3 },  // 30% small
-        { size: 5.5, ratio: 0.1 },  // 10% large/bright
-      ],
-    },
-
-    // Alien planet atmosphere: horizon glow band, galactic belt, and nebula patches.
-    nightSky: {
-
-      // Cylindrical glow band sitting at the horizon — gives the sky depth and atmosphere.
-      horizonGlow: {
-        color: 0x1a0d3a,        // deep violet
-        opacity: 0.33,          // overall glow brightness (0 = off, 1 = full)
-        radius: 900,            // cylinder radius — should exceed fog render distance
-        height: 300,            // how tall the band is (units); gradient fades top & bottom
-        segments: 48,           // horizontal polygon count — higher = smoother ring
-      },
-
-      // Dense micro-star belt stretched across the sky like a galaxy arm.
-      // Randomly tilted each session so no two runs look the same.
-      galacticBand: {
-        spawnChance: 0.6,         // probability (0–1) the band appears in a given session
-        starCount: 2200,          // number of stars in the band
-        phiSpreadMin: 0.06,       // narrowest possible band (radians) — tight stripe
-        phiSpreadMax: 0.18,       // widest possible band (radians) — broad sweep
-        widthVariation: 0.65,     // how dramatically the width swells/pinches (0 = uniform, 1 = very organic)
-        brightnessVariation: 0.5, // wide sections are brighter, pinch-points dimmer (0 = uniform opacity)
-        radius: 820,              // distance from camera (should be inside star sphere)
-        size: 1.4,                // point size
-        opacity: 0.5,             // base band brightness
-        colors: [0xc8d0ff, 0xffe8d0, 0xe8d0ff], // pastel tints: blue-white / amber-white / lavender
-      },
-
-      // Large soft nebula patches — glowing clouds placed at high elevation angles.
-      nebulae: [
-        { color: 0x6a0dad, opacity: 0.055, azimuth: 0.5,  elevation: 0.70, radius: 240, tiltZ: 0.3 },
-        { color: 0x0d4a6a, opacity: 0.050, azimuth: 2.1,  elevation: 0.80, radius: 190, tiltZ: 0.6 },
-        { color: 0x6a0d3a, opacity: 0.045, azimuth: 3.9,  elevation: 0.65, radius: 210, tiltZ: 0.1 },
-        { color: 0x0d1a6a, opacity: 0.050, azimuth: 5.3,  elevation: 0.75, radius: 170, tiltZ: 0.5 },
-      ],
-    },
-
-    // Distant planets/moons — decorative objects on the skybox
-    spaceObjects: {
-      minCount: 1,          // minimum planets
-      maxCount: 3,          // maximum planets
-      minDistance: 1200,    // closest planet distance
-      distanceRange: 500,   // random extra distance (1200–1700)
-      minHeight: 200,       // lowest planet elevation
-      heightRange: 600,     // random extra height (200–800)
-      minSize: 40,          // smallest planet radius
-      sizeRange: 100,       // random extra size (40–140)
-      emissiveIntensity: 0.4, // self-glow brightness
-      rotationSpeed: 0.002, // max rotation speed per axis per tick
-    },
 
   },
 
@@ -259,9 +194,9 @@ const masterConfig = {
   // ── Motion Effects ─────────────────────────────────────────────────────────
   // Screen shake and intensity tracking based on speed changes and maneuvers.
   motion: {
-    warningShakeTimer: 0.4,      // shake duration for "PULL UP" warnings
+    warningShakeTimer: 0.08,     // Subtle ground proximity feedback.
     shakeThreshold: 0.4,         // motion intensity needed to trigger speed shake
-    shakeStrengthMultiplier: 10, // camera displacement = timer × this
+    shakeStrengthMultiplier: 1.2, // Keep the aiming picture stable.
     speedChangeDivisor: 5.0,     // normalizes speed delta to 0–1 range
     pitchMultiplier: 2.0,        // weight of pitch input in motion intensity
     highSpeedContribution: 0.3,  // how much raw high speed adds to intensity

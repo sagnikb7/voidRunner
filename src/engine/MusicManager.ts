@@ -10,6 +10,11 @@ export class MusicManager {
   private activeIdx = 0;          // which track is currently the "lead"
   private crossfading = false;    // guard: only one crossfade at a time
   private stopped = false;
+  private resume = () => {
+    if (!this.stopped) this.tracks[this.activeIdx].play().catch(() => {});
+    document.removeEventListener('keydown', this.resume);
+    document.removeEventListener('click', this.resume);
+  };
 
   // Per-track fade intervals so both can run independently
   private fadeIntervals: [ReturnType<typeof setInterval> | null, ReturnType<typeof setInterval> | null] = [null, null];
@@ -34,11 +39,9 @@ export class MusicManager {
     lead.volume = 0;
     lead.play().catch(() => {
       // Autoplay blocked — resume on first interaction
-      const resume = () => {
-        lead.play().catch(() => {});
-      };
-      document.addEventListener('keydown', resume, { once: true });
-      document.addEventListener('click',   resume, { once: true });
+      if (this.stopped) return;
+      document.addEventListener('keydown', this.resume, { once: true });
+      document.addEventListener('click', this.resume, { once: true });
     });
 
     this.rampVolume(0, TARGET_VOLUME, FADE_IN_MS);
@@ -56,17 +59,18 @@ export class MusicManager {
     }, 200);
   }
 
-  /** Fade out and stop everything */
+  /** Release playback and listeners immediately, including StrictMode teardown. */
   stop() {
     this.stopped = true;
     if (this.pollInterval !== null) {
       clearInterval(this.pollInterval);
       this.pollInterval = null;
     }
-    this.rampVolume(0, 0, CROSSFADE_MS);
-    this.rampVolume(1, 0, CROSSFADE_MS, () => {
-      for (const t of this.tracks) { t.pause(); t.currentTime = 0; }
-    });
+    document.removeEventListener('keydown', this.resume);
+    document.removeEventListener('click', this.resume);
+    this.fadeIntervals.forEach(id => { if (id !== null) clearInterval(id); });
+    this.fadeIntervals = [null, null];
+    for (const t of this.tracks) { t.pause(); t.currentTime = 0; t.volume = 0; }
   }
 
   // ---------------------------------------------------------------------------
