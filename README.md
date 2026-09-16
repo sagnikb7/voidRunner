@@ -1,110 +1,75 @@
-# VOIDRUNNER
+# Void Runner
 
-A high-performance, browser-based third-person space flight sim with procedurally generated infinite terrain, dynamic biomes, and momentum-based flight physics. Built with **Three.js**, **React**, and **TypeScript** — no game engine required.
+A browser-based, low-poly exploration flight game built with React, TypeScript and Three.js. Fly across seeded alien terrain, manage momentum and plasma, and return to a destination using its world code.
 
-Fly through alien landscapes at 360 km/h, dodge mountain ridges, dive into gorges, and chase plasma beams to stay alive. Every session generates a unique world.
+## Run
+
+```sh
+pnpm install --frozen-lockfile
+npm run dev
+npm test
+npm run build
+```
+
+The checked-in lockfile is `pnpm-lock.yaml`; prefer pnpm for dependency installation. The npm script commands above also work with pnpm. Use a modern Node version compatible with your package manager; tests use modern APIs such as `toReversed`.
+
+The production output is `dist/`. Deploy it to a static host. Menus are responsive; flying requires a keyboard and WebGL. Vite prints its actual development URL/port when it starts.
 
 ## Controls
 
 | Key | Action |
-|-----|--------|
-| `W` / `Arrow Up` | Pitch up + thrust boost |
-| `S` / `Arrow Down` | Pitch down |
-| `A` / `Arrow Left` | Roll left |
-| `D` / `Arrow Right` | Roll right |
-| `Q` | Yaw left (rudder) |
-| `E` | Yaw right (rudder) |
+| --- | --- |
+| W / Arrow Up | Pitch up |
+| S / Arrow Down | Pitch down |
+| A / D, Left / Right | Bank and turn |
+| Q / E | Rudder left / right |
+| Shift | Boost |
+| Space | Airbrake |
+| Escape | Pause / resume |
 
-**Flight tips:**
-- Rolling into a turn automatically induces yaw (banking turn) — you rarely need Q/E.
-- Diving builds speed; climbing bleeds it. Use `W` during climbs for a thrust boost.
-- The ship has a natural nose-down tendency — keep pitching up to maintain altitude.
-- Fly through the cyan plasma beams to refuel. Flying closer to the base gives more fuel.
-- Stay below 150m altitude — higher altitudes drain plasma faster. Above 200m is a death sentence.
+The aircraft advances automatically. Follow the terrain, brake before sharp ridges, and collect plasma markers if fuel is enabled. Stay below 150 m altitude; above 200 m, descend within three seconds. Ground clearance and altitude are different instruments. Terrain contact ends the flight. Credits are awarded for distance and plasma pickups, then banked once when the flight ends.
 
-## Getting Started
+Weapons and destructible asteroids are future work. The current flight marker indicates the ship's forward aim direction, not an active weapon.
 
-```bash
-# Install dependencies
-pnpm install
+## Mission and aircraft
 
-# Start dev server (hot reload)
-pnpm run dev
+Enter a callsign to create or resume a **local** pilot profile; this is not server authentication. Existing profiles, credits, upgrades and custom finishes remain supported. Browser storage failures fall back to session memory.
 
-# Production build
-pnpm run build
+Mission shows the selected destination and an eight-character hexadecimal world code. Load a code to revisit that landscape, choose New destination to generate another, or retry the exact same world from the flight report. Hangar provides four included finishes, an interactive craft preview, and five drive-efficiency upgrades. Unaffordable upgrades explain the credit deficit. Ineffective hull upgrades are not sold.
 
-# Preview production build
-pnpm run preview
-```
+The visual foundation and rules for future screens live in [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md). One shared stylesheet and reusable primitives serve pilot access, mission, hangar, HUD, pause, manual and results.
 
-Deployable to Netlify, Vercel, or any static host with standard Vite settings.
+## World generation
 
-## Tech Stack
+`src/engine/WorldProfile.ts` is the world identity source. A seed selects a coherent desert, ice, volcanic or mineral family, then varies terrain scale, region layout, haze, sunlight and celestial composition. Regions come from domain-warped spatial noise, not concentric distance bands. Only the safe launch clearing is radial.
 
-| | |
-|---|---|
-| **Rendering** | Three.js with post-processing (UnrealBloomPass) |
-| **UI** | React 18 |
-| **Language** | TypeScript |
-| **Bundler** | Vite |
-| **Terrain noise** | simplex-noise (2D) |
+Terrain and aircraft retain flat-shaded geometry. Distant bodies use smooth silhouettes, procedural surface detail, directional lighting, atmospheric extinction, restrained limbs and translucent rings. Their bearings remain fixed as the camera translates. This is stylized distant scenery, not an orbital or volumetric simulation.
 
-## Project Structure
+A world code reproduces geography and sky composition within the current generator/configuration. The version field is metadata; old-version dispatch/migration is not implemented. Recharge offsets and effects still use unseeded randomness, so a code is not a full-flight replay. The selected code is not automatically restored after page reload. Example v1 codes: `00000000` desert, `00000001` mineral, `00000003` ice, `00000005` volcanic.
 
-```
-src/
-├── engine/
-│   ├── masterConfig.ts              ← Top-level tunable parameters (start here!)
-│   ├── ModuleConfigs/
-│   │   ├── terrainConfig.ts         ← Terrain noise, biomes, rocks, craters, canyon, colours
-│   │   └── lightConfig.ts           ← Sun, lighting presets A–F, intensity walk
-│   ├── constants.ts                 ← Biome definitions + merged CONFIG export
-│   ├── GameEngine.ts                ← Main loop, scene, collision, effects, lifecycle
-│   ├── ShipController.ts            ← Flight physics, input handling
-│   ├── TerrainManager.ts            ← Procedural terrain, biomes, rocks, craters
-│   ├── LightingManager.ts           ← Scene lights (sun, fill/ambient/hemisphere, backlight)
-│   ├── PlasmaRecharger.ts           ← Fuel beam stations + spawning logic
-│   ├── ShipModel.ts                 ← Procedural ship mesh geometry
-│   ├── MusicManager.ts              ← Background music with crossfade
-│   └── PersistenceService.ts        ← User data, upgrades, localStorage
-├── components/
-│   └── ShipPreview.tsx              ← 3D ship preview for the shop UI
-└── App.tsx                          ← Game UI, HUD, menus, shop
-```
+## Where to tune
 
-## Configuration Reference
+Paths below are relative to `src/`. Some shaping formulas still live in their engine classes; configuration comments for legacy fields may describe inactive behavior.
 
-Config is layered. Most tuning lives in [`src/engine/masterConfig.ts`](src/engine/masterConfig.ts); the two largest subsystems are split into [`ModuleConfigs/terrainConfig.ts`](src/engine/ModuleConfigs/terrainConfig.ts) and [`ModuleConfigs/lightConfig.ts`](src/engine/ModuleConfigs/lightConfig.ts). Every value is commented.
+| Source | Active responsibility |
+| --- | --- |
+| `engine/WorldProfile.ts` / `engine/TerrainManager.ts` | World families, parameters and colors / active landform shaping formulas |
+| `engine/ModuleConfigs/skyConfig.ts` / `engine/SkyManager.ts` | Shared defaults / geometry segmentation and procedural shaders; WorldProfile overrides atmosphere and celestial parameters |
+| `engine/ModuleConfigs/terrainConfig.ts` | Chunk resolution/budget, base height, FBM stacking, rocks, craters, surface material |
+| `engine/ModuleConfigs/lightConfig.ts` | Shadow quality and fill/ambient intensity |
+| `engine/masterConfig.ts` | Speed, flight handling, camera, plasma, altitude limits, upgrade costs and effects |
+| `styles/system.css` | Semantic UI tokens, component and responsive styles |
+| `components/Interface.tsx` | Shared buttons, metrics, dialogs, controls and destination artwork |
 
-| Section | File | What it controls |
-|---------|------|------------------|
-| `fuel` | masterConfig | Plasma drain rate, altitude penalties, upgrade efficiency |
-| `speed` | masterConfig | Min/max/cruise speed, acceleration, drag, gravity |
-| `shipControls` | masterConfig | Pitch/roll/yaw torques, damping, agility, nose-dip |
-| `shipGlow` | masterConfig | Engine exhaust glow animation + yaw differential |
-| `camera` | masterConfig | FOV, chase offset, smoothing, clipping planes |
-| `plasmaRecharger` | masterConfig | Beam range, collection radius, spawn distance, difficulty ramp |
-| `altitude` | masterConfig | Warning/critical thresholds, death timer, spawn clearance |
-| `visuals.bloom` | masterConfig | Glow post-processing intensity |
-| `visuals.stars` | masterConfig | Starfield density, clustering, size tiers |
-| `visuals.nightSky` | masterConfig | Horizon glow, galactic band, nebula patches |
-| `visuals.spaceObjects` | masterConfig | Planet/moon count, size, distance |
-| `visuals.speedLines` / `particles` | masterConfig | Motion streaks + collection particle bursts |
-| `crash` / `motion` / `timing` | masterConfig | Death animation, screen shake, frame timing |
-| `upgrades.costs` | masterConfig | Shop prices per upgrade tier |
-| `params` (per terrain type) | terrainConfig | Noise freq/amp/power/octaves/ridging per biome |
-| `biomes` | terrainConfig | Segment lengths + fog transition speed |
-| `rocks` / `craters` | terrainConfig | Decoration scattering |
-| `canyon` | terrainConfig | Gorge depth, width, meander, wall/floor shape |
-| `color` | terrainConfig | Terrain colour palettes + per-biome shade hop |
-| `sun` / `secondarySun` | lightConfig | Directional light position, colour, shadow rig |
-| `intensityWalk` | lightConfig | Sun-intensity random walk between biomes |
-| `activePreset` / `presets` | lightConfig | Fill/ambient/hemisphere mood (one of A–F) |
+The older biome arrays, canyon rules, color hopping, secondary-sun settings and per-biome height parameters are retained for reference but no longer drive world profiles. Tune the active sources above. `fuel.enabled` independently disables collection/drain; it does not implement combat. `shipControls.legacyPitchBoost` restores the old coupled pitch/boost behavior. `camera.aimDistance` controls marker convergence. `terrain.seed` optionally fixes the initial destination for development; New destination still requests a fresh seed.
 
-## Game Mechanics
+## Verification and limits
 
-For a deep dive into the algorithms behind terrain generation, flight physics, biome blending, starfield rendering, and more, see **[Game Mechanics](GAMEMECHANICS.md)**.
+`npm test` covers fixed-step movement at 30/60/120/144 Hz, terrain triangle/collision agreement, deterministic revisits, all four world families, 100 profile seeds, spatial continuity, code validation, mirrored wing normals, storage fallback and sky resource teardown.
+
+This pass also received isolated Chrome UI checks and screenshots at desktop and narrow widths, including all four world atmospheres. Cross-browser/device performance and full accessibility certification remain separate release checks. The build currently reports a large Three.js bundle warning.
+
+See [GAMEMECHANICS.md](GAMEMECHANICS.md) for current algorithms, [FRONTIER.md](FRONTIER.md) for caveats, [TODO.md](TODO.md) for release checks and proposed combat work, and [CLAUDE.md](CLAUDE.md) for contributor guidance. Isolated browser checks are not part of `npm test`.
 
 ## License
 

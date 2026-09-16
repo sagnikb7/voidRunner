@@ -1,137 +1,76 @@
-# CLAUDE.md
+# Contributor guidance
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+Guidance for coding agents and contributors working in this repository. Current behavior is described in [GAMEMECHANICS.md](GAMEMECHANICS.md); visual rules in [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md); planned work in [TODO.md](TODO.md).
 
-## Project Overview
+## Project overview
 
-VOIDRUNNER is a web-based third-person flight simulator with procedural infinite terrain, dynamic biomes, and momentum-based flight physics. Built with React 18, Three.js, and TypeScript using Vite.
+Void Runner is a React 18 / TypeScript / Three.js flight game built with Vite. It uses a procedural low-poly aircraft and streamed heightfield terrain. WorldProfile coordinates seeded desert, ice, volcanic and mineral destinations. Combat is a future direction, not an implemented feature.
 
 ## Commands
 
-- **Development**: `npm run dev` — start dev server with hot reload
-- **Build**: `npm run build` — TypeScript compile + Vite production build
-- **Preview**: `npm run preview` — preview production build locally
+The checked-in dependency lock is `pnpm-lock.yaml` (format 9). Prefer `pnpm install --frozen-lockfile` for a locked install; do not introduce another lockfile unintentionally.
 
-(The lockfile is `pnpm-lock.yaml`; `pnpm` also works.)
+- `npm run dev` — Vite development server; use the port printed by Vite.
+- `npm test` — Node-based engine regression tests through `scripts/test.mjs`.
+- `npm run build` — TypeScript check and production bundle in `dist/`.
+- `npm run preview` — serve the production bundle locally.
 
-## Architecture
+The same scripts work with pnpm. The tests use modern Node APIs, including `toReversed`; use a modern Node release compatible with your package manager. No browser automation suite is included in `npm test`.
 
-### Core Engine Classes (src/engine/)
+## Ownership and architecture
 
-The game engine is split into single-responsibility modules:
+| Source under `src/` | Responsibility |
+| --- | --- |
+| `engine/GameEngine.ts` | Scene, camera, renderer, post-processing, collision, fuel, scoring, effects, callbacks and teardown |
+| `engine/Simulation.ts` | Bounded 120 Hz fixed-step clock and seeded random stream |
+| `engine/WorldProfile.ts` | Pure seed-to-profile generation, world codes and coherent environmental families |
+| `engine/TerrainManager.ts` | Spatial regions, triangle-matched heights, chunk streaming, rocks and craters |
+| `engine/SkyManager.ts` | Procedural dome, stars, hazy celestial bodies, rings and atmospheric limb |
+| `engine/LightingManager.ts` | World-profile sunlight and preset-assisted fill/ambient rig |
+| `engine/ShipController.ts` | Keyboard input, momentum flight, boost, brake, bank-induced yaw and control-surface updates |
+| `engine/ShipModel.ts` | Procedural aircraft, finishes, flaps and thruster materials |
+| `engine/PlasmaRecharger.ts` | Fuel markers, collection, spawning and marker cleanup |
+| `engine/PersistenceService.ts` | Validated local pilot profiles, credits, equipment and session fallback |
+| `engine/MusicManager.ts` | Two-track music, crossfade, autoplay recovery and teardown |
+| `App.tsx` | Pilot access and `mission / hangar / playing / result` screen state, world selection and one-time credit banking |
+| `components/Interface.tsx` | Shared UI primitives, native dialogs and preview error boundary |
+| `components/ShipPreview.tsx` | Independent WebGL preview with pointer/keyboard rotation |
+| `styles/system.css` | Active design tokens, components, layouts and responsive rules |
 
-**GameEngine.ts** — Main game loop and orchestration
-- Owns the Three.js scene, camera, renderer, and post-processing (bloom)
-- Manages game state (fuel, points, crash detection) and altitude guardrails
-- Coordinates ShipController, TerrainManager, PlasmaRechargerManager, LightingManager
-- Builds background visuals (starfield, horizon glow, galactic band, nebulae, planets) and particle/speed-line effects
-- Exposes `dispose()` — MUST be called when a session ends (see Lifecycle below)
+## Configuration: active versus legacy
 
-**ShipController.ts** — Ship physics and controls
-- 360° free-roam flight using incremental **quaternion** rotations (never Euler)
-- Keyboard input (WASD/Arrows for pitch/roll, Q/E for yaw)
-- Momentum-based controls: torque → angular velocity → damping
-- Dynamic speed: diving accelerates, climbing decelerates; W adds throttle
-- Agility scaling: controls stiffen at high speed; natural nose-dip requires active piloting
-- Independent left/right thruster glow with yaw differential
+- `masterConfig.ts`: flight, fuel, camera, altitude limits, effects, costs; imports terrain, lighting and sky defaults.
+- `WorldProfile.ts`: family palettes, landforms, atmospheric parameters and seeded celestial/sun variation. `TerrainManager.sampleLandform()` contains the active family shaping formulas.
+- `ModuleConfigs/terrainConfig.ts`: chunk size/resolution/budget, FBM stacking, base offsets, material, rock placement/scale and crater settings. Its `seed` optionally fixes App's initial destination.
+- `ModuleConfigs/skyConfig.ts`: shared defaults, many overridden by WorldProfile; sphere segmentation and procedural shader formulas live in SkyManager.
+- `ModuleConfigs/lightConfig.ts`: sun shadow budget and preset intensities/ambient/fill position. WorldProfile overrides primary sun color/bearing/intensity and hemisphere/fill colors.
+- `constants.ts`: exports merged CONFIG and derived camera vectors. Its old BIOMES array is not used by current terrain generation.
 
-**TerrainManager.ts** — Procedural terrain generation
-- Chunk-based infinite terrain using simplex noise + multi-octave FBM
-- Terrain types: FLAT, HILLS, MOUNTAINS (ridged), GORGES, CANYON (navigable gorge)
-- Distance-based biome sequencing with smooth fog/colour/sun-intensity transitions
-- Scatters rocks (FLAT/HILLS) and craters (FLAT, deterministic)
-- Drives the sun-intensity random walk and terrain-colour shade-hop on biome change
+Retained legacy biome lengths, canyon configuration, palette hopping, per-biome height parameters, secondary-sun settings and timing delta-smoothing values do not drive current generation/simulation. Trace consumers before tuning a setting; comments in older config blocks may describe superseded behavior. Old screen CSS files, including `frontier.css`, are not imported by `src/index.css`.
 
-**LightingManager.ts** — Owns all scene lights
-- Primary directional sun (+ shadow map); intensity is driven externally by TerrainManager's random walk
-- Preset-based fill / ambient / hemisphere rig (one of presets A–F via `lightConfig.activePreset`)
-- Optional secondary "backlight" sun
+## Lifecycle and state rules
 
-**PlasmaRecharger.ts** — Fuel replenishment system
-- `PlasmaRechargerManager` keeps exactly one active recharger ahead of the ship
-- Beam stations with a custom shimmer shader; fly through the beam to refuel
-- Fuel scales with proximity; difficulty ramp angles spawns off-course over time
-- Auto-expires after a timeout if uncollected
+App creates GameEngine inside the playing effect, capturing the selected world and pilot equipment at launch. Cleanup cancels animation frames, stops music and disposes the engine. Preserve cleanup through React StrictMode setup/teardown and failed initialization paths.
 
-**ShipModel.ts** — Procedural ship geometry
-- Parametric mesh (hex fuselage, swept wings, engine nacelles); shape params at top of file
-- Skin/accent colour customization via material properties
+Engine disposal removes input/resize listeners, tears down terrain/ship/sky/rechargers/effects/post-processing, releases renderer resources and removes its canvas. The preview owns a separate renderer and must also dispose replaced aircraft meshes and its WebGL context. Never skip teardown on retries.
 
-**MusicManager.ts** — Two-track background music with crossfade (tracks in `/music/`)
+Pause clears ship inputs and the fixed-step accumulator. Window blur pauses a flight. Native dialog cancellation resumes it. Credit banking has a completion guard: manual end and crash must not both award the same flight.
 
-**PersistenceService.ts** — Multi-user data in localStorage (points, upgrades, ship skins, sessions)
+## Extension rules
 
-### Configuration (src/engine/)
+- Preserve the low-poly terrain/aircraft style and use the shared UI system.
+- Keep flight orientation as incremental quaternion rotations. A/D bank left/right; Q/E provide rudder. W/S control pitch; Shift supplies boost; Space brakes. W boosts only when `legacyPitchBoost` is explicitly enabled.
+- Maintain bounded chunk streaming and GPU resource ownership.
+- Keep `getHeight()` consistent with rendered triangles, including negative coordinates and chunk boundaries. Add regression tests when changing terrain.
+- Change world identity through WorldProfile, not the legacy BIOMES list. Profiles must not mutate shared CONFIG/defaults.
+- World codes identify seeds within the current generator/configuration. The version field is metadata, not an implemented old-version migration system.
+- Terrain/rocks and sky composition are seeded; plasma offsets and visual effects still use unseeded randomness. Do not claim deterministic full-flight replay.
+- Hull health is not reduced by gameplay. Do not sell reinforcement or show a functioning hull HUD until damage exists.
+- Fuel/collection can be disabled with `fuel.enabled`; altitude loss and terrain collision still apply. Do not couple future weapons to fuel.
+- Add weapons/asteroids as independent systems with explicit collision, pooling and disposal, not as terrain decorations.
 
-Config is layered — **edit these, not hardcoded values in engine classes**:
+## Verification and Git
 
-- **masterConfig.ts** — top-level tunables (health, fuel, speed, ship controls, camera, plasma, altitude, visuals, crash, motion, timing, upgrades). Imports and merges the two module configs below.
-- **ModuleConfigs/terrainConfig.ts** — all terrain generation (chunks, per-biome noise `params`, FBM octaves, biome segment lengths, rocks, craters, canyon shape, colour palettes + shade-hop).
-- **ModuleConfigs/lightConfig.ts** — sun, secondary sun, sun-intensity random walk, lighting presets A–F.
-- **constants.ts** — `BIOMES` array (name, fog, terrainType) + merges `masterConfig` into the exported `CONFIG` (adds derived THREE.Vector3 camera offsets).
+Run `npm test`, `npm run build` and `git diff --check`. Browser-check screen flows, shaders, pause/retry and resource cleanup when changing rendering or UI. CPU tests do not compile WebGL shaders or certify cross-browser performance.
 
-### React Layer (src/)
-
-**App.tsx** — Game UI and state (`menu` | `shop` | `playing` | `gameOver`), HUD, hangar/shop, pause overlay. Owns the GameEngine lifecycle in a `useEffect` keyed on `gameState`.
-
-**components/ShipPreview.tsx** — Standalone 3D ship preview for the hangar (mouse-drag rotation).
-
-**styles/** — Modular CSS (base, hud, menu, login, hangar, pause).
-
-## Engine Lifecycle (important)
-
-`App.tsx` creates a new `GameEngine` each time the player enters `playing`, and the `useEffect` cleanup calls `engine.dispose()`. `dispose()` removes window listeners (resize, ship keydown/keyup), disposes all geometries/materials/textures, releases the WebGL context (`forceContextLoss`), and removes the canvas. **Do not skip teardown** — without it each session leaks a WebGL context (the browser kills the canvas after ~16) plus GPU memory.
-
-## Flight Physics Model
-
-Incremental quaternion rotations, never Euler:
-- Pitch (W/S): local X-axis · Roll (A/D): local Z-axis · Yaw (Q/E): rudder + banking-induced yaw from roll
-
-Speed: diving → speed up (gravity), climbing → speed down, W → throttle boost, drag → toward cruise when level. Control authority degrades at high speed via `speedFactor`.
-
-## Terrain Generation
-
-Distance-based biome blending:
-```
-distance   = sqrt(x² + z²)
-{idx, transition} = getBiomeAtDist(distance)   // binary search on cumulative segment lengths
-height     = lerp(sampleBiomeHeight(b1), sampleBiomeHeight(b2), transition) - craterDepression
-```
-Each biome type applies its own noise profile (ridging for mountains, power curve for gorges, floor↔wall lerp for canyon). Terrain tint is chosen from a palette and "hops" along a shade range on each biome change. See **GAMEMECHANICS.md** for the full algorithms.
-
-## Key Patterns
-
-### Adding New Controls
-Handled in `ShipController.update()`. Input → -1/0/1, multiplied by torque constants from `CONFIG.shipControls`, applied as quaternion rotations.
-
-### Modifying Biomes
-Edit the `BIOMES` array in `constants.ts`. Each entry needs only:
-- `name` — display name
-- `fog` — hex fog colour
-- `terrainType` — `'FLAT' | 'HILLS' | 'MOUNTAINS' | 'GORGES' | 'CANYON'`
-
-Sun **colour** is fixed in `ModuleConfigs/lightConfig.ts` (not per-biome); sun **intensity** drifts via the random walk in `TerrainManager`. Per-type terrain noise lives in `CONFIG.terrain.params` (`terrainConfig.ts`).
-
-### Adding Collectibles/Obstacles
-- Obstacles/decorations: spawned in `TerrainManager.buildChunk()`.
-- Fuel: managed by `PlasmaRechargerManager` in `PlasmaRecharger.ts`; collected by proximity in `GameEngine`.
-
-### Upgrades
-Costs in `CONFIG.upgrades.costs` (surfaced as `UPGRADE_COSTS` in `App.tsx`). Effects applied in the `GameEngine` constructor (maxHealth, fuelDrainRate) and `ShipController` constructor (skin/accent colour).
-
-## Known Gaps
-
-- **Hull/health is not wired**: `GameEngine.health` is never reduced, so the HUD hull bar is currently hidden (see `App.tsx`). Re-enable it alongside the planned hull-damage feature (TODO.md: "cosmic mines").
-
-## Git Conventions
-
-- Use **conventional commit** messages (`feat:`, `fix:`, `refactor:`, `docs:`, `chore:`).
-- Do **not** add a Co-Authored-By trailer.
-
-## Important Constraints
-
-- **Never use Euler angles** for ship rotation — quaternions only, or the free-roam flight model breaks.
-- **Chunk system is critical** — never load all terrain at once; render distance is capped for performance.
-- **Biomes are purely visual** — they do not affect speed, gravity, or scoring.
-- **Flight controls**: A rolls left (roll -1), D rolls right (roll +1).
-- **Always tear down the engine** via `dispose()` when leaving `playing`.
+Use conventional commit messages (`feat:`, `fix:`, `refactor:`, `docs:`, `chore:`). Do not add a Co-Authored-By trailer. Preserve unrelated user changes; never commit build output, local browser profiles, credentials or dependency caches.
