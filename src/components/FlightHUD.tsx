@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Pause, TriangleAlert } from 'lucide-react';
+import { Pause, TriangleAlert, Gauge, Zap } from 'lucide-react';
 import type { GameStats } from '../engine/GameEngine';
 import { Button } from './Interface';
 
@@ -26,7 +26,7 @@ export function FlightHUD({ stats, fuelEnabled, onPause }: { stats: GameStats; f
   const clearance = Math.max(0, Math.min(100, stats.clearance));
   return <section className="flight-deck" aria-label="Flight instruments">
     <div className="hud-pod hud-navigation">
-      <div className="hud-speed"><span className="hud-label">Airspeed</span><div><strong>{speed}</strong><small>km/h</small></div><div className="hud-altitude"><span>Alt</span><span>{altitude} <small>m</small></span></div></div>
+      <div className="hud-speed"><span className="hud-label hud-label--icon"><Gauge aria-hidden="true" />Airspeed</span><div><strong>{speed}</strong><small>km/h</small></div><div className="hud-altitude"><span>Alt</span><span>{altitude} <small>m</small></span></div></div>
       <div className="hud-terrain" data-warning={!!stats.warning}>
         <span className="hud-label">{stats.isCrashing ? 'Impact' : stats.boosting ? 'Boost' : 'Cruise'}</span>
         <meter aria-label="Ground clearance in metres, scale capped at 100" min={0} max={100} low={25} optimum={100} value={clearance} />
@@ -35,7 +35,7 @@ export function FlightHUD({ stats, fuelEnabled, onPause }: { stats: GameStats; f
     </div>
     <div className="hud-pod hud-systems">
       {fuelEnabled && <div className="hud-reserve" data-low={reserve <= .25}>
-        <span className="hud-label">Plasma reserve</span>
+        <span className="hud-label hud-label--icon"><Zap aria-hidden="true" />Plasma</span>
         <meter aria-label="Plasma reserve" id="plasma-meter" min={0} max={1} low={.25} optimum={1} value={reserve} />
         <span className="hud-caption" role="status">{stats.statusMessage || (reserve <= .25 ? 'Low reserve' : 'Online')}</span>
       </div>}
