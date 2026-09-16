@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { ShipThrusters } from './ShipThrusters';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -11,6 +12,7 @@ interface ShipMaterials {
   canopy: THREE.MeshStandardMaterial;
   engine: THREE.MeshStandardMaterial;
   dark:   THREE.MeshStandardMaterial;
+  metal:  THREE.MeshStandardMaterial;
 }
 
 // ─── Shape Parameters ─────────────────────────────────────────────────────────
@@ -36,7 +38,7 @@ const NOSE_LEN   = 1.4;  // cone length
 // Cockpit canopy
 const COCKPIT = {
   baseHW: 0.22, topHW: 0.13,   // half-widths at base and peak
-  baseY:  0.15, peakY:  0.30,  // heights above ship center
+  baseY:  0.15, peakY:  0.36,  // slightly clearer canopy, still below the fins
   rearZ: -0.05, midRZ:  0.12,  // z stations: rear tip, mid-rear,
   midFZ:  0.45, frontZ: 0.62,  //             mid-front, front tip
 };
@@ -70,6 +72,7 @@ const FIN = {
 
 export class ShipModel {
   private flaps: THREE.Group[] = [];
+  private thrusters: ShipThrusters;
   public group: THREE.Group;
   public glowMaterialLeft:  THREE.MeshStandardMaterial;
   public glowMaterialRight: THREE.MeshStandardMaterial;
@@ -85,12 +88,15 @@ export class ShipModel {
     this.glowMaterialLeft  = makeGlow();
     this.glowMaterialRight = makeGlow();
     this.group = this.buildShip(skinColor, accentColor);
+    this.thrusters = new ShipThrusters(this.group);
+    this.setThrusterGlow(1.6, 1.6);
   }
 
   /** Set emissive intensity for each thruster independently. */
   public setThrusterGlow(left: number, right: number): void {
     this.glowMaterialLeft.emissiveIntensity  = left;
     this.glowMaterialRight.emissiveIntensity = right;
+    this.thrusters.update(left, right);
   }
 
   public setControlSurfaces(pitch: number, roll: number, dtScale: number) {
@@ -121,14 +127,20 @@ export class ShipModel {
     this.addFuselage(ship, mats.hull);
     this.addNose(ship, mats.hull);
     this.addCockpit(ship, mats.canopy);
+    // Slim roof bow defines the canopy without turning it into an opaque armor block.
+    ShipModel.addPart(ship, new THREE.BoxGeometry(.27,.014,.025), mats.metal, [0,.367,.14]);
     this.addWings(ship, mats.hull, mats.accent);
     this.addCannons(ship, mats.accent, mats.dark);
-    this.addEngines(ship, mats.engine, mats.accent, mats.dark);
+    this.addEngines(ship, mats.engine, mats.accent, mats.dark, mats.metal);
     this.addFins(ship, mats.hull);
     // Raised dorsal spine and segmented armor make the silhouette readable at flight scale.
     ShipModel.addPart(ship, new THREE.BoxGeometry(0.36, 0.12, 0.8), mats.dark, [0, 0.17, -0.5]);
     [-1, 1].forEach(side => {
+      // Small cockpit sill and intake trim: original silhouette/proportions stay intact.
+      ShipModel.addPart(ship, new THREE.BoxGeometry(.025,.025,.46), mats.engine, [side*.225,.16,.32]);
+      ShipModel.addPart(ship, new THREE.BoxGeometry(.20,.008,.11), mats.dark, [side*1.85,.042,-.26]);
       const flap = new THREE.Group();
+      flap.name = side < 0 ? 'Flap left' : 'Flap right';
       flap.position.set(side * 2.35, 0, -0.65);
       ShipModel.addPart(flap, new THREE.BoxGeometry(1.3, 0.045, 0.3), mats.accent, [0, 0, -0.12]);
       this.flaps.push(flap);
@@ -224,14 +236,18 @@ export class ShipModel {
     // Front taper (3 faces from mid-front ring to front tip)
     t(fTip, fTL, fBL); t(fTip, fTR, fTL); t(fTip, fBR, fTR);
 
-    ship.add(new THREE.Mesh(ShipModel.bufGeo(verts), mat));
+    const canopy = new THREE.Mesh(ShipModel.bufGeo(verts), mat);
+    canopy.name = 'Canopy';
+    ship.add(canopy);
   }
 
   private addWings(ship: THREE.Group, hullMat: THREE.Material, accentMat: THREE.Material): void {
     // Right side is a mirror of the left stations
     const rightStations = WING_STATIONS.map(s => ({ ...s, x: -s.x }));
-    ship.add(new THREE.Mesh(ShipModel.wingGeo(WING_STATIONS, -1), hullMat));
-    ship.add(new THREE.Mesh(ShipModel.wingGeo(rightStations,  1), hullMat));
+    const left = new THREE.Mesh(ShipModel.wingGeo(WING_STATIONS, -1), hullMat);
+    const right = new THREE.Mesh(ShipModel.wingGeo(rightStations, 1), hullMat);
+    left.name = 'Wing left'; right.name = 'Wing right';
+    ship.add(left, right);
 
     // Accent stripe sitting flush on the wing top surface near root
     const stripeGeo = new THREE.BoxGeometry(STRIPE.w, STRIPE.h, STRIPE.d);
@@ -259,11 +275,17 @@ export class ShipModel {
     engineMat: THREE.Material,
     accentMat: THREE.Material,
     darkMat:   THREE.Material,
+    metalMat:  THREE.Material,
   ): void {
-    const bodyGeo    = new THREE.CylinderGeometry(0.35, 0.38, 1.50, 12);
+    const bodyGeo    = new THREE.CylinderGeometry(0.35, 0.38, 1.50, 12, 1, true);
     const bandGeo    = new THREE.CylinderGeometry(0.39, 0.39, 0.15, 12);
-    const intakeGeo  = new THREE.CylinderGeometry(0.25, 0.25, 0.10, 12);
+    const intakeGeo  = new THREE.CylinderGeometry(0.31, 0.31, 0.025, 12);
     const exhaustGeo = new THREE.CylinderGeometry(0.20, 0.20, 0.12, 12);
+    const intakeLip = new THREE.TorusGeometry(.32,.038,5,12);
+    const nozzleCollar = new THREE.CylinderGeometry(.35,.24,.18,12,1,true);
+    const nozzleLip = new THREE.TorusGeometry(.235,.022,5,12);
+    const spindle = new THREE.ConeGeometry(.085,.13,8);
+    const rib = new THREE.BoxGeometry(.035,.035,.65);
     const rot: V3 = [Math.PI / 2, 0, 0];
 
     [-1, 1].forEach(side => {
@@ -271,7 +293,18 @@ export class ShipModel {
       const glowMat = side < 0 ? this.glowMaterialLeft : this.glowMaterialRight;
       ShipModel.addPart(ship, bodyGeo,    engineMat, [x, ENGINE.y, ENGINE.z], rot);
       ShipModel.addPart(ship, bandGeo,    accentMat, [x, ENGINE.y,  0.0    ], rot);
-      ShipModel.addPart(ship, intakeGeo,  darkMat,   [x, ENGINE.y,  0.4    ], rot);
+      const details = new THREE.Group();
+      details.name = side < 0 ? 'Engine detail left' : 'Engine detail right';
+      ship.add(details);
+      // Recessed dark intake, silver lip and small central spindle give real depth.
+      ShipModel.addPart(details, intakeGeo, darkMat, [x, ENGINE.y, .24], rot);
+      ShipModel.addPart(details, intakeLip, metalMat, [x, ENGINE.y, .35]);
+      ShipModel.addPart(details, spindle, metalMat, [x, ENGINE.y, .30], rot);
+      ShipModel.addPart(details, nozzleCollar, metalMat, [x, ENGINE.y, -1.16], rot);
+      ShipModel.addPart(details, nozzleLip, metalMat, [x, ENGINE.y, -1.27]);
+      for (const sign of [-1, 1]) {
+        ShipModel.addPart(details, rib, metalMat, [x + sign*.26,.245,-.63]);
+      }
       ShipModel.addPart(ship, exhaustGeo, glowMat,   [x, ENGINE.y, -1.2    ], rot);
     });
   }
@@ -311,11 +344,12 @@ export class ShipModel {
       new THREE.MeshStandardMaterial({ color, flatShading: true, roughness, metalness });
 
     return {
-      hull:   mat(skinColor,   0.65, 0.3),
-      accent: mat(accentColor, 0.6, 0.6),
-      canopy: mat(0x182b40, 0.22, 0.5), // Distinct smoked canopy, independent of livery.
-      engine: mat(0x666666,    0.5, 0.6),
-      dark:   mat(0x333333,    0.9, 0.1),
+      hull:   mat(skinColor,   0.52, 0.18),
+      accent: mat(accentColor, 0.42, 0.30),
+      canopy: new THREE.MeshPhysicalMaterial({ color: 0x294e69, roughness: .16, metalness: .22, clearcoat: 1, clearcoatRoughness: .12, flatShading: true }),
+      engine: mat(0x35434f,    0.52, 0.38),
+      dark:   mat(0x111b24,    0.92, 0.05),
+      metal:  mat(0x8799a7,    0.36, 0.55),
     };
   }
 

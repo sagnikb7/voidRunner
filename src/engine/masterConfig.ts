@@ -85,8 +85,8 @@ const masterConfig = {
     far: 3000,              // far clipping plane — matches fog fade
     pixelRatioCap: 1.5,     // caps devicePixelRatio for performance
     lerp: 0.1,              // camera smoothing (0 = frozen, 1 = instant)
-    offset: [0, 5, -15] as [number, number, number],       // camera position relative to ship
-    lookAtOffset: [0, 2, 10] as [number, number, number],   // where camera looks relative to ship
+    offset: [0, 6.5, -26] as [number, number, number],     // Slightly closer chase view, without the old close-up.
+    lookAtOffset: [0, 3, 25] as [number, number, number],  // More route visibility above the ship.
     terrainClearance: 2,    // minimum height above terrain for camera
   },
 
@@ -98,19 +98,23 @@ const masterConfig = {
   // Beam stations that spawn ahead of the ship. Fly through the beam to refuel.
   // Fuel amount scales with proximity — closer to base = more fuel.
   plasmaRecharger: {
-    baseRadius: 3.5,        // ground pad radius
-    baseHeight: 1.2,        // ground pad height
-    beamConeSpread: 8.0,    // beam radius at the top of the cone
-    beamBaseRadius: 2.0,    // beam radius at the bottom (0 = sharp point, higher = wider base)
-    beamRange: 90,          // how high the beam reaches (units)
+    baseRadius: 3.5,
+    baseHeight: 1.2,
+    beamConeSpread: 8,
+    beamBaseRadius: 2,
+    beamRange: 90,
     maxFuelReplenish: 70,   // max fuel at point-blank flyover
-    collectionRadius: 15,   // horizontal distance to trigger collection
+    collectionRadius: 15,   // horizontal collection radius inside the beam height
     shipGlowDuration: 1.2,  // seconds the ship glows after collecting
     lifetime: 30,           // seconds before uncollected recharger expires
-    maxAngleOffset: 1.0472, // max spawn angle offset at hardest difficulty (~60°)
+    maxAngleOffset: .65,    // at most ~37°, reduced further by speed and low fuel
     difficultyRampCount: 20,// collections before difficulty plateaus
     collectPoints: 500,     // score awarded per collection
     spawning: {
+      reactionSeconds: 3.5,
+      maxSearchDistance: 650,
+      routeClearance: 16,
+      passedDistance: 180,
       firstDistance: 500,   // first recharger is placed close so player sees it
       minDistance: 250,     // closest spawn when fuel is low
       maxDistance: 500,     // farthest spawn when fuel is full
@@ -149,7 +153,7 @@ const masterConfig = {
     // Collectible particle burst — cyan sparkles that fly toward ship on fuel pickup
     particles: {
       count: 200,           // total particle pool size
-      size: 0.4,            // particle dot size
+      size: 3,              // screen-space pixel size; no near-camera enlargement
       opacity: 0.6,         // particle brightness
       lerp: 0.15,           // how fast particles home toward ship
       collectionThreshold: 0.5, // distance to ship before particle despawns
@@ -161,14 +165,14 @@ const masterConfig = {
 
     // Speed lines — streaking dots visible during fast maneuvers
     speedLines: {
-      count: 100,           // number of speed line particles
-      size: 0.8,            // dot size
+      count: 36,            // sparse speed cues; wing trails carry most of the effect
+      size: 2,              // screen-space pixels, not world units
       respawnDistance: 50,  // reset line if this far from ship
       zCullOffset: 40,      // reset line if this far behind ship
       spreadX: 30,          // horizontal scatter on respawn
       spreadY: 20,          // vertical scatter on respawn
       spreadZ: 10,          // depth scatter on respawn
-      maxOpacity: 0.8,      // peak opacity at full motion intensity
+      maxOpacity: 0.25,     // keep the flight path readable
     },
 
     // Ship hull glow when plasma is collected
@@ -184,7 +188,7 @@ const masterConfig = {
   // ── Crash Sequence ─────────────────────────────────────────────────────────
   // What happens visually when the ship dies.
   crash: {
-    timerDuration: 0.5,     // seconds of crash animation before game over screen
+    timerDuration: 1.1,     // impact burst / settle before the flight report
     shakeTimerInitial: 1.0, // camera shake duration on crash
     shakeMinimum: 0.8,      // minimum shake maintained during crash
     cameraRollSpeed: 0.2,   // camera barrel-roll speed during crash
@@ -197,6 +201,9 @@ const masterConfig = {
     warningShakeTimer: 0.08,     // Subtle ground proximity feedback.
     shakeThreshold: 0.4,         // motion intensity needed to trigger speed shake
     shakeStrengthMultiplier: 1.2, // Keep the aiming picture stable.
+    speedBuffetAmplitude: 0,      // Disabled by default: exhaust/FOV/trails sell speed without aim jitter.
+    hullBuffetOnset: .85,         // Render-only hull vibration above 85% of absolute top speed.
+    hullBuffetAmplitude: .009,    // Radians: at most ~0.52° roll; pitch is 40% of this.
     speedChangeDivisor: 5.0,     // normalizes speed delta to 0–1 range
     pitchMultiplier: 2.0,        // weight of pitch input in motion intensity
     highSpeedContribution: 0.3,  // how much raw high speed adds to intensity

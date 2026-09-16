@@ -1,4 +1,8 @@
-# Void Runner
+# Garuda Aerospace · Flight Operations
+
+The interface is branded Garuda Aerospace as a simulation concept; the existing project/package identifiers and saved pilot data remain unchanged.
+
+New destinations deliberately cycle contrasting times of day (including night), with polar-blue, amethyst, copper and jade sky palettes. Plasma recharges are ground-pad plasma towers: fly through their beams for a proximity-scaled top-up. The gameplay chase camera is farther back; fixed-step render interpolation and corrected speed particles reduce visual jitter, with boost shake disabled by default.
 
 A browser-based, low-poly exploration flight game built with React, TypeScript and Three.js. Fly across seeded alien terrain, manage momentum and plasma, and return to a destination using its world code.
 
@@ -31,21 +35,35 @@ The aircraft advances automatically. Follow the terrain, brake before sharp ridg
 
 Weapons and destructible asteroids are future work. The current flight marker indicates the ship's forward aim direction, not an active weapon.
 
+## Algorithm guide
+
+See [ALGORITHMS.md](ALGORITHMS.md) for planet/sky seeds, terrain shaping and chunk streaming, tower candidate scoring, collection formulas, tuning controls and known limitations.
+
+The tower search prefers clear approaches and flatter pads while adapting distance/turn angle to speed and fuel. It is a bounded heuristic, not a guarantee of reachability on every landscape.
+
 ## Mission and aircraft
+
+Mission, hangar and flight report fit common desktop viewports without page scrolling, with flexible previews and compact controls. Narrow/short screens retain readable scrolling layouts. The destination card includes a rotating illustrative globe with the selected world's surface colors, cloud layer, atmospheric rim and lighting; pause and reduced-motion support are included. It conveys the destination's mood, not an exact spherical terrain map.
 
 Enter a callsign to create or resume a **local** pilot profile; this is not server authentication. Existing profiles, credits, upgrades and custom finishes remain supported. Browser storage failures fall back to session memory.
 
-Mission shows the selected destination and an eight-character hexadecimal world code. Load a code to revisit that landscape, choose New destination to generate another, or retry the exact same world from the flight report. Hangar provides four included finishes, an interactive craft preview, and five drive-efficiency upgrades. Unaffordable upgrades explain the credit deficit. Ineffective hull upgrades are not sold.
+Mission shows the selected destination and an eight-character hexadecimal world code. Load a code to revisit that landscape, choose New destination to generate another, or retry the exact same world from the flight report. Information stays left; world-code controls sit above launch actions on the right. Hangar provides four included finishes with equal square color swatches, a manually rotatable scout flight study, and five drive-efficiency upgrades. Unaffordable upgrades explain the credit deficit. Ineffective hull upgrades are not sold.
+
+The original low-poly scout silhouette and proportions are retained, with refined materials, a framed clearcoat canopy, recessed intakes and tapered nozzle collars. The hangar shares the selected planet's atmosphere colors and supports drag/arrow-key inspection with Home/Reset view. Pause/reduced motion freezes automatic choreography, not manual inspection. Existing finishes, upgrades and flight physics are preserved.
+
+The compact flight HUD splits airspeed/altitude/clearance left and plasma/pause right. Airspeed updates at 4 Hz in 5 km/h steps; clearance and reserve use gauges, with altitude sampled at 2 Hz in 5 m steps and exact clearance available when paused. Safety warnings stay immediate. Render-only hull vibration fades in above 85% of top speed without changing physics or aim. Off/Low/Standard effects and reduced motion control its intensity.
 
 The visual foundation and rules for future screens live in [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md). One shared stylesheet and reusable primitives serve pilot access, mission, hangar, HUD, pause, manual and results.
 
+The flight debrief includes distance, banked credits, peak speed, highest altitude, active simulation time and plasma pickups, with compact icons and a reduced-motion-aware reveal. Metrics come from the completed flight, not generated ratings; they are session-only and reset on the next launch.
+
 ## World generation
 
-`src/engine/WorldProfile.ts` is the world identity source. A seed selects a coherent desert, ice, volcanic or mineral family, then varies terrain scale, region layout, haze, sunlight and celestial composition. Regions come from domain-warped spatial noise, not concentric distance bands. Only the safe launch clearing is radial.
+`src/engine/WorldProfile.ts` is the world identity source. A seed selects a coherent desert, ice, volcanic or mineral family, then varies terrain scale, region layout, haze, sunlight and celestial composition. A separate seeded sky stream selects dawn, daylight, golden hour, twilight or night, plus clear/high-cloud/hazy weather and distinct cloud formations. Mission shows the local sky conditions; new destinations reroll them, while same-code retries keep them. Regions come from domain-warped spatial noise, not concentric distance bands. Only the safe launch clearing is radial.
 
 Terrain and aircraft retain flat-shaded geometry. Distant bodies use smooth silhouettes, procedural surface detail, directional lighting, atmospheric extinction, restrained limbs and translucent rings. Their bearings remain fixed as the camera translates. This is stylized distant scenery, not an orbital or volumetric simulation.
 
-A world code reproduces geography and sky composition within the current generator/configuration. The version field is metadata; old-version dispatch/migration is not implemented. Recharge offsets and effects still use unseeded randomness, so a code is not a full-flight replay. The selected code is not automatically restored after page reload. Example v1 codes: `00000000` desert, `00000001` mineral, `00000003` ice, `00000005` volcanic.
+A world code reproduces geography and sky composition within the current generator/configuration. Terrain generator v1 is unchanged; sky revision 4 reduces haze without changing terrain or names. Version fields are metadata; old-version dispatch/migration is not implemented. Recharge offsets and effects still use unseeded randomness, so a code is not a full-flight replay. The selected code is not automatically restored after page reload. Example v1 codes: `00000000` desert, `00000001` mineral, `00000003` ice, `00000005` volcanic.
 
 ## Where to tune
 
@@ -65,7 +83,7 @@ The older biome arrays, canyon rules, color hopping, secondary-sun settings and 
 
 ## Verification and limits
 
-`npm test` covers fixed-step movement at 30/60/120/144 Hz, terrain triangle/collision agreement, deterministic revisits, all four world families, 100 profile seeds, spatial continuity, code validation, mirrored wing normals, storage fallback and sky resource teardown.
+`npm test` covers fixed-step movement at 30/60/120/144 Hz, terrain triangle/collision agreement, deterministic revisits, all four world families, 100 profile seeds, spatial continuity, code validation, mirrored wing normals, storage fallback and sky resource teardown. Another 400 seeds verify every time of day across every family, distinct cloud formations and day/night illumination rules.
 
 This pass also received isolated Chrome UI checks and screenshots at desktop and narrow widths, including all four world atmospheres. Cross-browser/device performance and full accessibility certification remain separate release checks. The build currently reports a large Three.js bundle warning.
 

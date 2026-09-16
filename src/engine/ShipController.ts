@@ -66,7 +66,7 @@ export class ShipController {
     // Rudder (Yaw): Q (yaw left) = 1, E (yaw right) = -1
     const yIn = (this.keys.q) ? 1 : (this.keys.e) ? -1 : 0;
 
-    // Thruster Glow — idle pulse keeps engine visibly "running", W boosts to full.
+    // Shared thruster effects — idle pulse keeps engines running; Shift boosts to full.
     // Yaw input dims one thruster and brightens the opposite (differential thrust).
     const isThrusting = !!(this.keys.shift || (shipControls.legacyPitchBoost && pIn < 0));
     this.isThrusting = isThrusting;

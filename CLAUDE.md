@@ -1,5 +1,7 @@
 # Contributor guidance
 
+Flight rendering temporarily applies interpolated ship transforms only during the render pass and restores physics transforms in a finally block. Collision/recharge/scoring must continue reading simulation state. New-destination selection uses discoverWorld; explicit codes and retries use createWorld. Plasma uses original ground-pad towers with one-shot swept beam collection and terrain-aware site scoring; see ALGORITHMS.md.
+
 Guidance for coding agents and contributors working in this repository. Current behavior is described in [GAMEMECHANICS.md](GAMEMECHANICS.md); visual rules in [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md); planned work in [TODO.md](TODO.md).
 
 ## Project overview
@@ -23,18 +25,20 @@ The same scripts work with pnpm. The tests use modern Node APIs, including `toRe
 | --- | --- |
 | `engine/GameEngine.ts` | Scene, camera, renderer, post-processing, collision, fuel, scoring, effects, callbacks and teardown |
 | `engine/Simulation.ts` | Bounded 120 Hz fixed-step clock and seeded random stream |
-| `engine/WorldProfile.ts` | Pure seed-to-profile generation, world codes and coherent environmental families |
+| `engine/WorldProfile.ts` | Pure seed-to-profile generation, world codes, environmental families and independent time/weather variation |
 | `engine/TerrainManager.ts` | Spatial regions, triangle-matched heights, chunk streaming, rocks and craters |
 | `engine/SkyManager.ts` | Procedural dome, stars, hazy celestial bodies, rings and atmospheric limb |
 | `engine/LightingManager.ts` | World-profile sunlight and preset-assisted fill/ambient rig |
 | `engine/ShipController.ts` | Keyboard input, momentum flight, boost, brake, bank-induced yaw and control-surface updates |
 | `engine/ShipModel.ts` | Procedural aircraft, finishes, flaps and thruster materials |
+| `engine/ShipThrusters.ts` | Shared exhaust, local point lights and short boost-driven wing trails; disposed through ShipModel |
 | `engine/PlasmaRecharger.ts` | Fuel markers, collection, spawning and marker cleanup |
 | `engine/PersistenceService.ts` | Validated local pilot profiles, credits, equipment and session fallback |
 | `engine/MusicManager.ts` | Two-track music, crossfade, autoplay recovery and teardown |
 | `App.tsx` | Pilot access and `mission / hangar / playing / result` screen state, world selection and one-time credit banking |
 | `components/Interface.tsx` | Shared UI primitives, native dialogs and preview error boundary |
-| `components/ShipPreview.tsx` | Independent WebGL preview with pointer/keyboard rotation |
+| `components/ShipPreview.tsx` | Fixed-camera flight vignette; pause/reduced motion, visibility suspension and static fallback |
+| `components/WorldPreview.tsx` | Illustrative seeded globe; 30 fps cap, motion/visibility suspension, static fallback and GPU cleanup |
 | `styles/system.css` | Active design tokens, components, layouts and responsive rules |
 
 ## Configuration: active versus legacy
@@ -43,7 +47,7 @@ The same scripts work with pnpm. The tests use modern Node APIs, including `toRe
 - `WorldProfile.ts`: family palettes, landforms, atmospheric parameters and seeded celestial/sun variation. `TerrainManager.sampleLandform()` contains the active family shaping formulas.
 - `ModuleConfigs/terrainConfig.ts`: chunk size/resolution/budget, FBM stacking, base offsets, material, rock placement/scale and crater settings. Its `seed` optionally fixes App's initial destination.
 - `ModuleConfigs/skyConfig.ts`: shared defaults, many overridden by WorldProfile; sphere segmentation and procedural shader formulas live in SkyManager.
-- `ModuleConfigs/lightConfig.ts`: sun shadow budget and preset intensities/ambient/fill position. WorldProfile overrides primary sun color/bearing/intensity and hemisphere/fill colors.
+- `ModuleConfigs/lightConfig.ts`: sun shadow budget and preset intensities/ambient/fill position. WorldProfile overrides primary sun color/bearing/intensity, hemisphere/fill colors and ambient scaling. Twilight/night turn off direct sunlight; daylight hides stars.
 - `constants.ts`: exports merged CONFIG and derived camera vectors. Its old BIOMES array is not used by current terrain generation.
 
 Retained legacy biome lengths, canyon configuration, palette hopping, per-biome height parameters, secondary-sun settings and timing delta-smoothing values do not drive current generation/simulation. Trace consumers before tuning a setting; comments in older config blocks may describe superseded behavior. Old screen CSS files, including `frontier.css`, are not imported by `src/index.css`.
@@ -63,7 +67,7 @@ Pause clears ship inputs and the fixed-step accumulator. Window blur pauses a fl
 - Maintain bounded chunk streaming and GPU resource ownership.
 - Keep `getHeight()` consistent with rendered triangles, including negative coordinates and chunk boundaries. Add regression tests when changing terrain.
 - Change world identity through WorldProfile, not the legacy BIOMES list. Profiles must not mutate shared CONFIG/defaults.
-- World codes identify seeds within the current generator/configuration. The version field is metadata, not an implemented old-version migration system.
+- World codes identify seeds within the current generator/configuration. Terrain stays at v1; independent sky revision 4 reduces haze, not terrain/names. Version fields are metadata, not an implemented old-version migration system.
 - Terrain/rocks and sky composition are seeded; plasma offsets and visual effects still use unseeded randomness. Do not claim deterministic full-flight replay.
 - Hull health is not reduced by gameplay. Do not sell reinforcement or show a functioning hull HUD until damage exists.
 - Fuel/collection can be disabled with `fuel.enabled`; altitude loss and terrain collision still apply. Do not couple future weapons to fuel.

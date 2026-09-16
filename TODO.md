@@ -31,8 +31,8 @@ Eco-mode fuel regeneration and cosmic mines are deferred ideas, not current high
 
 ## Conditional maintenance
 
-- [ ] If plasma remains central, validate recharge-route reachability instead of relying only on heading/fuel-based placement.
-- [ ] Normalize the fuel argument passed to recharge spawning when changing `fuel.max`: the manager expects percent, while GameEngine currently passes the amount (equivalent only at the default maximum of 100).
+- [ ] Playtest sampled tower approach scoring across extreme terrain and speed; replace least-penalty fallback with a full reachability solution if needed.
+- [x] Normalize the fuel percentage passed to recharge spawning; restore one-shot tower collection with swept checks and terrain-aware site selection.
 - [ ] When fuel is disabled, revise high-altitude warning copy so it does not describe inactive plasma drain.
 - [ ] Remove or clearly deprecate unused legacy biome/canyon/palette/timing settings and old CSS after checking downstream references.
 - [ ] Add swept/full-hull collision if narrow obstacles demand it. Current terrain collision samples center and wing tips; rocks are decorative.
@@ -40,15 +40,18 @@ Eco-mode fuel regeneration and cosmic mines are deferred ideas, not current high
 
 ## Completed foundation
 
+- [x] Fit mission/hangar/report to desktop viewport space and add an animated, atmosphere-aware destination globe with pause/reduced-motion support.
+
 - [x] Separate Shift boost and Space airbrake from W/S pitch; stable 120 Hz flight stepping and sustained bank turns.
 - [x] Reduce nose dip and camera shake; retain further device/playtest tuning as a release check.
 - [x] Correct wing normals/roots and animate control surfaces.
 - [x] Add projected flight marker; it is not yet a weapon.
 - [x] Add seeded world families, spatial regions, triangle-matched terrain queries and bounded streaming.
 - [x] Add haze-softened distant planets/rings/moon with coordinated sky and sunlight.
+- [x] Vary seeded time of day, weather, cloud formations and sun direction independently of terrain; preserve same-code retry conditions.
 - [x] Rewrite pilot access, mission, hangar, HUD, pause, manual and report using shared design tokens/components.
 - [x] Add same-world retry, validated world-code loading and explicit new-destination selection.
-- [x] Add accessible finish selection and pointer/keyboard preview rotation.
+- [x] Add accessible equal-square finish swatches and scout flight study with manual orbit/reset and pause/reduced motion.
 - [x] Explain upgrade cost/affordability/max state; remove ineffective hull upgrades from sale.
 - [x] Preserve local saves, validate persisted data and guard one-time credit banking.
 - [x] Add engine regression tests and perform isolated Chrome UI/shader smoke checks.

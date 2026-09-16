@@ -15,13 +15,15 @@ Current implementation reference for Void Runner. For setup see [README.md](READ
 | Volcanic | Caldera floor / Basalt terrace / Volcanic ridge | Depressed plain areas and stronger relief |
 | Mineral | Salt basin / Mineral badlands / Weathered highland | Smoothed stepped shelves |
 
-Profiles coordinate regional colors/forms, terrain amplitude/frequency, region scale, haze, sky palette, sunlight, planet placement/size/tilt/rotation, rings and moon placement. They remain stable during the flight; discovery does not reroll the atmosphere.
+Profiles coordinate regional colors/forms, terrain amplitude/frequency, region scale, haze, sky palette, sunlight, planet placement/size/tilt/rotation, rings and moon placement. Sky revision 4 uses an independent seeded stream for five times of day (dawn, daylight, golden hour, twilight, night), clear/high-cloud/hazy weather, sun azimuth/elevation and cloud coverage/scale/offset. Conditions are fixed for a flight, not an advancing day/night cycle. Terrain/name generation remains v1; old codes now receive revised skies. They remain stable during the flight; discovery does not reroll the atmosphere.
 
 App chooses one profile initially (`terrain.seed` can override that first seed). Load a code or choose New destination to replace it. Launch and same-world retry retain the selected profile. Reloading the app does not restore the last selected destination automatically.
 
 Generator `version: 1` is metadata. Old-version dispatch/migration is not implemented: codes reproduce geography only under matching generation rules and configuration. Terrain, rocks and sky composition are seeded; recharge offsets, particles and shake are not. This is not deterministic replay of every game event.
 
 ## Terrain generation
+
+The mission/report globe is an illustrative preview using the selected profile's terrain palette, sky and lighting. Its rotating sphere and clouds do not map the infinite flight heightfield or advance in-flight time of day. Pause/reduced-motion affect preview motion only.
 
 **Source:** [TerrainManager.ts](src/engine/TerrainManager.ts)
 
@@ -51,7 +53,7 @@ Before family-specific shaping and profile amplitude scaling, base heights are:
 | Hills | `n^1.4 × 65` |
 | Ridge | `n^1.6 × 125` |
 
-The base terrain offset is -45. Desert/mineral/volcanic variants modify these shapes in `sampleLandform()`; ice uses the base formulas with its profile scaling. Only the launch clearing is radial: nearly flat inside radius 90, smoothly blended into normal terrain by radius 260. The HUD reports Departure zone there, then geographic region names with transition hysteresis to avoid boundary flicker.
+The base terrain offset is -45. Desert/mineral/volcanic variants modify these shapes in `sampleLandform()`; ice uses the base formulas with its profile scaling. Only the launch clearing is radial: nearly flat inside radius 90, smoothly blended into normal terrain by radius 260. Paused flight context reports Departure zone there, then geographic region names with transition hysteresis to avoid boundary flicker.
 
 The old BIOMES list, cumulative biome lengths, CANYON/GORGES generators, canyon spawn constraint, and palette/sun random walks no longer drive terrain. Retained config fields are not active implementations.
 
@@ -123,18 +125,9 @@ Hull health is initialized and emitted in stats but not reduced by gameplay. Col
 
 When fuel is enabled, the manager keeps one uncollected, unexpired marker active after each update. Used/expired markers can remain until distant cleanup. Each new manager resets the module-level collection count.
 
-The first spawn is 500 units ahead along projected horizontal heading. Later distance interpolates from 250 to 500 with fuel percentage. Angular offset grows from zero toward ±60° over 20 collections and uses Math.random. The first marker is directly ahead; after the first collection, subsequent spawns can already deviate. A marker expires after 30 seconds.
+The original ground-pad/conical-beam tower is active again. Low, centered passes collect more plasma. Collection sweeps the ship's previous-to-current segment through the beam's vertical slab and finds the nearest horizontal point, preserving fast-boost pickups. The one-shot fuel formula is `70 × (1 - 0.8 × heightAbovePad / 90) × (1 - 0.5 × horizontalDistance / 15)`; accepted height is 0–90 and horizontal distance ≤15. Each pickup grants 500 points and fuel is capped at capacity.
 
-Placement samples terrain at the candidate location. There is no current canyon constraint or route-reachability check. GameEngine passes fuel amount to an argument treated as percentage; this is equivalent at the default maximum of 100 but needs normalization if that maximum changes.
-
-Collection requires horizontal distance ≤15 and height from pad in [0, 90]. Fuel reward is:
-
-```text
-70 × (1 - 0.8 × heightAbovePad / 90)
-   × (1 - 0.5 × horizontalDistance / 15)
-```
-
-That yields 70 at pad center and 7 at the upper outer edge. Each collection also grants 500 points; fuel is capped at the configured maximum. Shimmering beams, a particle burst and temporary ship glow provide feedback.
+Spawning now compares up to 18 distance/angle candidates. Reaction distance grows with actual speed; low fuel brings candidates closer and reduces turn angles. Each candidate checks pad slope and a ten-station, three-lane approach corridor. Feasible candidates are preferred; if none exist the lowest-penalty finite site is used, so reachability is not guaranteed. Missed towers far behind the heading expire early. See [ALGORITHMS.md](ALGORITHMS.md#plasma-tower-placement) for exact rules and tunables.
 
 Base drain is 0.04 per legacy tick, or 2.4 per simulated second before upgrades/multipliers. Boost multiplies it by 1.6; altitude multipliers apply as above. `fuel.enabled = false` skips both drain and marker updates/collection. No automatic eco-mode regeneration exists.
 
@@ -144,8 +137,8 @@ Base drain is 0.04 per legacy tick, or 2.4 per simulated second before upgrades/
 
 SkyManager owns a camera-relative group with fixed world bearings:
 
-- A continuous procedural dome blends horizon/middle/zenith/ground colors, a directional sun disc and halo, and faint stretched cirrus.
-- One seeded Points field contains 1,400 stars by default, faded near the horizon. This replaces the old multi-tier/clumped starfield, galactic band and nebula planes.
+- A continuous procedural dome blends time/weather-conditioned horizon/middle/zenith/ground colors, a directional sun disc and halo, and seeded cirrus patterns. High-cloud skies increase coverage and soften sunlight.
+- One seeded Points field contains 1,400 stars by default, faded near the horizon and hidden in daylight. Night increases star visibility and suppresses the sun disc/halo. This replaces the old multi-tier/clumped starfield, galactic band and nebula planes.
 - One banded gas planet and one mineral moon use smooth spheres and procedural detail. The planet rotates slowly around its local Y axis. Seeded parameters vary placement, size, tilt and colors.
 - Rings are optional per profile. Their shader provides broad bands, a gap, planet shadow and atmospheric extinction; they are not collidable objects.
 - The planet's atmospheric shell adds a restrained lit limb. Surface shading combines directional light with low ambient fill; elevation-dependent aerial perspective reduces body/ring contrast toward the horizon.
@@ -154,15 +147,17 @@ The sky has its own atmospheric shading rather than the terrain's distance fog. 
 
 The light rig consists of primary DirectionalLight, HemisphereLight, AmbientLight and fill DirectionalLight. Profile data supplies sunlight color/bearing/intensity and hemisphere/fill colors. The active light preset supplies intensities, ambient color and fill position; changing its letter does not replace the whole world palette.
 
-Primary sun position and target follow the ship, keeping the shadow frustum near gameplay. Sky sunlight and celestial illumination use the same profile direction. Default shadow resolution is 2048². No secondary sun or biome-driven intensity walk is active.
+Primary sun position and target follow the ship, keeping the shadow frustum near gameplay. Sky sunlight and celestial illumination use the same profile direction. Default shadow resolution is 2048². No secondary sun or biome-driven intensity walk is active. Twilight/night disable below-horizon direct sunlight and its shadow rendering. Cool fill/hemisphere illumination preserves terrain readability at night; ambient intensity is scaled by time of day.
 
 ## Camera, effects and aircraft
+
+Both hangar and flight use the same thruster effects: two non-shadowing, short-range point lights, nozzle halos, fading exhaust cones and short wing trails above cruise thrust. Left/right effects follow the existing differential-thrust inputs. The hangar uses the selected world's ambient/sun rig and ACES exposure 1.15, preserving its camera angle; gameplay still includes terrain, sky and bloom. Speed buffet amplitude is bounded by `motion.speedBuffetAmplitude` (0 by default; disabled after jitter testing); OS reduced motion suppresses camera shake, not flight movement or FOV changes.
 
 GameEngine smooths chase position/up/FOV, clamps the camera above terrain and projects a point 180 units along the ship's forward axis into the HUD. That marker is ready for future weapon convergence, but does not fire or target-lock.
 
 ACES tone mapping, bloom and OutputPass preserve facets while emphasizing bright engines/plasma. Bloom is `0.35 + speedRatio × 0.15` where speedRatio spans internal minimum to maximum speed, not idle to cruise. Speed lines, shake and particle effects still contain render-frame-dependent/unseeded behavior.
 
-ShipModel remains procedural: faceted fuselage/wings/nacelles, smoked canopy, mirrored wing normals, connected wing roots and animated flaps. ShipPreview owns an independent renderer; it supports pointer drag, focused arrow keys, resize fitting and reduced-motion automatic-rotation suppression.
+ShipModel retains the original procedural scout silhouette: long wings, slender fuselage, smoked canopy, twin nacelles and animated flaps. Refinements include material tuning, framed canopy, recessed engine intakes and tapered nozzle collars. Existing center/±7.8 clearance sampling and flight physics are unchanged; the original wing tips extend beyond those samples. ShipPreview owns an independent manually orbitable flight study with bounded bank/pitch, drifting procedural atmosphere, particles and exhaust. It fits the animated model envelope, supports pause/reduced motion and stops rendering while offscreen/hidden. Preview motion is illustrative, not a flight simulation or weapon system.
 
 ## UI, persistence and upgrades
 

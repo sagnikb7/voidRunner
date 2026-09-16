@@ -3,7 +3,7 @@ import { CONFIG } from './constants';
 import { createWorld, WorldProfile } from './WorldProfile';
 
 /**
- * LightingManager: Owns all scene lights.
+ * LightingManager: Owns world sun and ambient lighting; ShipModel owns local thruster spill.
  *
  * Lights managed here:
  *   - Primary sun (DirectionalLight + shadow) — same bearing as the sky's visible sun
@@ -35,7 +35,7 @@ export class LightingManager {
     const cfg = CONFIG.visuals.lighting.sun;
     const sun = new THREE.DirectionalLight(this.world.lighting.color, this.world.lighting.intensity);
     sun.position.copy(this.offset);
-    sun.castShadow = true;
+    sun.castShadow = this.world.lighting.intensity > 0;
     sun.shadow.mapSize.width  = cfg.shadowMapSize;
     sun.shadow.mapSize.height = cfg.shadowMapSize;
     sun.shadow.camera.left   = -cfg.shadowBounds;
@@ -59,7 +59,7 @@ export class LightingManager {
     const hemi = new THREE.HemisphereLight(this.world.lighting.sky, this.world.lighting.ground, p.hemiIntensity);
     this.scene.add(hemi);
 
-    this.scene.add(new THREE.AmbientLight(p.ambientColor, p.ambientIntensity));
+    this.scene.add(new THREE.AmbientLight(p.ambientColor, p.ambientIntensity * this.world.lighting.ambientScale));
 
     const fill = new THREE.DirectionalLight(this.world.lighting.fill, p.fillIntensity);
     fill.position.set(p.fillPosition[0], p.fillPosition[1], p.fillPosition[2]);

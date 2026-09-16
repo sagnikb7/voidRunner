@@ -1,195 +1,171 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { atmosphereBackground } from './atmosphereBackground';
 import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { ShipModel } from '../engine/ShipModel';
+import { previewFlightMotion } from './PreviewFlightMotion';
+import { LightingManager } from '../engine/LightingManager';
+import { WorldProfile } from '../engine/WorldProfile';
+import { CONFIG } from '../engine/constants';
 
-interface ShipPreviewProps {
-  skinColor: string;
-  accentColor: string;
-  width?: number;
-  height?: number;
-}
+interface ShipPreviewProps { skinColor: string; accentColor: string; world: WorldProfile; width?: number; height?: number; }
 
-export const ShipPreview: React.FC<ShipPreviewProps> = ({
-  skinColor,
-  accentColor,
-  width = 400,
-  height = 300
-}) => {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const sceneRef = useRef<THREE.Scene | null>(null);
-  const shipModelRef = useRef<ShipModel | null>(null);
-  const mouseRef = useRef({ down: false, x: 0, y: 0 });
-  const rotationRef = useRef({ x: 0, y: 0 });
-  const animationRef = useRef<number>();
-  const renderRef = useRef<(() => void) | null>(null);
+/** Fixed-camera flight study using the same aircraft as the flight controller. */
+export const ShipPreview: React.FC<ShipPreviewProps> = ({ skinColor, accentColor, world }) => {
+  const host = useRef<HTMLDivElement>(null);
+  const pausedRef = useRef(false);
+  const syncRef = useRef<(() => void) | null>(null);
+  const resetRef = useRef<(() => void) | null>(null);
+  const [paused, setPaused] = useState(false);
+  const [reduced, setReduced] = useState(false);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    if (!containerRef.current) return;
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-
-    // Setup scene
-    const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x171e22);
-    sceneRef.current = scene;
-
-    // Setup camera
-    const camera = new THREE.PerspectiveCamera(50, width / height, 0.1, 1000);
-    camera.position.set(13, 7, 20);
-    camera.lookAt(0, 0, 0);
-    // Setup renderer
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
-    renderer.setSize(width, height);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    const element = host.current!;
+    const media = matchMedia('(prefers-reduced-motion: reduce)');
+    setReduced(media.matches); setFailed(false);
+    let renderer: THREE.WebGLRenderer;
+    try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }); }
+    catch { setFailed(true); return; }
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderRef.current = () => renderer.render(scene, camera);
-    const resize = new ResizeObserver(() => {
-      const actualWidth = containerRef.current?.clientWidth || width;
-      camera.aspect = actualWidth / height;
-      const halfFov = THREE.MathUtils.degToRad(camera.fov / 2);
-      const fitAngle = Math.min(halfFov, Math.atan(Math.tan(halfFov) * camera.aspect));
-      camera.position.set(8, 4, 12).normalize().multiplyScalar(7 / Math.sin(fitAngle));
-      camera.lookAt(0, 0, 0);
-      camera.updateProjectionMatrix();
-      renderer.setSize(actualWidth, height);
-      renderer.render(scene, camera);
+    renderer.toneMappingExposure = 1.15;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    element.appendChild(renderer.domElement);
+    renderer.domElement.setAttribute('aria-hidden', 'true');
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(35, 1, .1, 200);
+    const controls = new OrbitControls(camera, element);
+    controls.enablePan = false; controls.enableZoom = false; controls.enableDamping = false;
+    controls.minPolarAngle = .25; controls.maxPolarAngle = Math.PI - .25;
+    const ship = new ShipModel(skinColor, accentColor);
+    scene.add(ship.group);
+    const lighting = new LightingManager(scene, world);
+    // Soft inspection fill keeps dark-world finishes legible against the hangar backdrop.
+    scene.add(new THREE.HemisphereLight(0xdce8ef, 0x667482, .65));
+    const inspectionFill = new THREE.DirectionalLight(0xf3eee4, .8);
+    inspectionFill.position.set(10, 6, 8);
+    scene.add(inspectionFill);
+    const sweep = new THREE.DirectionalLight(0xd4e8ff, .15);
+    sweep.position.set(8, 3, 5); scene.add(sweep);
+    const view = new THREE.Vector3(10, 5, 6).normalize();
+    const dustGeometry = new THREE.BufferGeometry();
+    const dust = new Float32Array(90 * 3);
+    for (let i = 0; i < 90; i++) {
+      dust[i * 3] = Math.sin(i * 83.13) * 22;
+      dust[i * 3 + 1] = Math.cos(i * 19.73) * 9;
+      dust[i * 3 + 2] = Math.sin(i * 47.17) * 24;
+    }
+    dustGeometry.setAttribute('position', new THREE.BufferAttribute(dust, 3));
+    const dustMaterial = new THREE.PointsMaterial({ color: 0x8ca4b2, size: .035, transparent: true, opacity: .25, depthWrite: false });
+    scene.add(new THREE.Points(dustGeometry, dustMaterial));
+    // Fit shared exhaust at maximum thrust before restoring the cruise pose.
+    ship.setThrusterGlow(CONFIG.shipGlow.thrustTarget, CONFIG.shipGlow.thrustTarget);
+    ship.group.updateMatrixWorld(true);
+    const vertices: THREE.Vector3[] = [];
+    ship.group.traverse(object => {
+      if (!(object instanceof THREE.Mesh)) return;
+      const positions = object.geometry.attributes.position;
+      for (let i = 0; i < positions.count; i++) vertices.push(new THREE.Vector3().fromBufferAttribute(positions, i).applyMatrix4(object.matrixWorld));
     });
-    resize.observe(containerRef.current);
-    containerRef.current.appendChild(renderer.domElement);
-
-    // Lighting
-    const ambientLight = new THREE.AmbientLight(0xffffff, 0.7);
-    scene.add(ambientLight);
-
-    const keyLight = new THREE.DirectionalLight(0xffffff, 1.0);
-    keyLight.position.set(5, 10, 7);
-    scene.add(keyLight);
-
-    const fillLight = new THREE.DirectionalLight(0xaabccc, 0.6);
-    fillLight.position.set(-5, 5, -5);
-    scene.add(fillLight);
-
-    const rimLight = new THREE.DirectionalLight(0xd4c5a5, 0.4);
-    rimLight.position.set(0, -5, -10);
-    scene.add(rimLight);
-
-    // Add ship model
-    const shipModel = new ShipModel(skinColor, accentColor);
-    shipModel.group.position.y = 0;
-    scene.add(shipModel.group);
-    shipModelRef.current = shipModel;
-
-    // Grid platform for context
-    // const gridHelper = new THREE.GridHelper(20, 20, 0x00ffff, 0x003333);
-    // gridHelper.position.y = -2;
-    // scene.add(gridHelper);
-
-    // Mouse controls
-    const handleMouseDown = (e: PointerEvent) => {
-      mouseRef.current.down = true;
-      mouseRef.current.x = e.clientX;
-      mouseRef.current.y = e.clientY;
+    const fitPoints: THREE.Vector3[] = [];
+    // Fit actual geometry rather than the empty corners of a wide-wing bounding box.
+    for (const pitch of [-2, 0, 2]) for (const bank of [-8, 0, 8]) {
+      const rotation = new THREE.Euler(THREE.MathUtils.degToRad(pitch), 0, THREE.MathUtils.degToRad(bank));
+      vertices.forEach(vertex => fitPoints.push(vertex.clone().applyEuler(rotation)));
+    }
+    const cameraRight = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), view).normalize();
+    const cameraUp = new THREE.Vector3().crossVectors(view, cameraRight).normalize();
+    let frame = 0, previous = 0, time = 0, visible = true, disposed = false, lost = false;
+    const moving = () => !pausedRef.current && !media.matches && visible && !document.hidden && !disposed && !lost;
+    const pose = (dt: number) => {
+      const { roll, pitch, y, z, boost } = previewFlightMotion(time);
+      ship.group.rotation.set(pitch, 0, roll);
+      ship.group.position.set(0, y, z);
+      ship.setControlSurfaces(pitch / .15, roll / .3, dt * 60);
+      const glow = THREE.MathUtils.lerp(CONFIG.shipGlow.idleBase, CONFIG.shipGlow.thrustTarget, boost);
+      ship.setThrusterGlow(glow, glow);
+      sweep.position.set(Math.sin(time * .28) * 9, 4, Math.cos(time * .28) * 9);
+      sweep.intensity = .1 + (Math.sin(time * .28) * .5 + .5) * .2;
+      dustMaterial.opacity = .2 + boost * .3;
+      element.style.setProperty('--flight-drift', `${Math.sin(time * .13) * 8}%`);
     };
-
-    const handleMouseMove = (e: PointerEvent) => {
-      if (!mouseRef.current.down) return;
-
-      const deltaX = e.clientX - mouseRef.current.x;
-      const deltaY = e.clientY - mouseRef.current.y;
-
-      rotationRef.current.y += deltaX * 0.01;
-      rotationRef.current.x += deltaY * 0.01;
-
-      // Clamp vertical rotation
-      rotationRef.current.x = Math.max(-Math.PI / 3, Math.min(Math.PI / 3, rotationRef.current.x));
-
-      mouseRef.current.x = e.clientX;
-      mouseRef.current.y = e.clientY;
-    };
-
-    const handleMouseUp = () => {
-      mouseRef.current.down = false;
-    };
-
-    const canvas = renderer.domElement;
-    canvas.addEventListener('pointerdown', handleMouseDown);
-    window.addEventListener('pointermove', handleMouseMove);
-    window.addEventListener('pointerup', handleMouseUp);
-    window.addEventListener('pointercancel', handleMouseUp);
-
-    // Animation loop
-    const animate = () => {
-      if (!shipModelRef.current) return;
-
-      // Auto-rotate if not dragging
-      if (!mouseRef.current.down && !reducedMotion.matches && document.activeElement !== containerRef.current) {
-        rotationRef.current.y += 0.003;
+    const draw = (now: number) => {
+      frame = 0;
+      if (disposed || lost || !visible || document.hidden) return;
+      if (!previous || now - previous >= 1000 / 30) {
+        const dt = previous ? Math.min((now - previous) / 1000, .1) : 0;
+        previous = now;
+        if (moving()) {
+          time += dt;
+          const speed = previewFlightMotion(time).speed;
+          for (let i = 2; i < dust.length; i += 3) { dust[i] -= dt * speed; if (dust[i] < -24) dust[i] += 48; }
+          dustGeometry.attributes.position.needsUpdate = true;
+          pose(dt);
+        }
+        renderer.render(scene, camera);
       }
-
-      // Apply rotation
-      shipModelRef.current.group.rotation.y = rotationRef.current.y;
-      shipModelRef.current.group.rotation.x = rotationRef.current.x;
-
-      // Gentle bobbing animation
-      shipModelRef.current.group.position.y = 0;
-
-      // Pulse engine glow
-      const pulse = Math.sin(Date.now() * 0.002) * 0.5 + 2.5;
-      shipModelRef.current.setThrusterGlow(pulse, pulse);
-
-      renderer.render(scene, camera);
-      animationRef.current = requestAnimationFrame(animate);
+      if (moving()) frame = requestAnimationFrame(draw);
     };
-    animate();
-
-    // Cleanup
+    const sync = () => { cancelAnimationFrame(frame); previous = 0; draw(performance.now()); };
+    syncRef.current = sync;
+    const fit = () => {
+      const w = Math.max(1, element.clientWidth), h = Math.max(1, element.clientHeight);
+      if (camera.position.lengthSq() > 0) view.copy(camera.position).normalize();
+      cameraRight.crossVectors(new THREE.Vector3(0, 1, 0), view).normalize();
+      cameraUp.crossVectors(view, cameraRight).normalize();
+      camera.aspect = w / h;
+      const halfFov = THREE.MathUtils.degToRad(camera.fov / 2);
+      const vertical = Math.tan(halfFov), horizontal = vertical * camera.aspect;
+      let distance = 0;
+      for (const p of fitPoints) distance = Math.max(distance, p.dot(view) + 1.1 + Math.max((Math.abs(p.dot(cameraRight)) + 1) * 1.18 / horizontal, (Math.abs(p.dot(cameraUp)) + .6) * 1.3 / vertical));
+      camera.position.copy(view).multiplyScalar(distance);
+      camera.lookAt(0, 0, 0); camera.updateProjectionMatrix();
+      renderer.setSize(w, h, false); sync();
+    };
+    camera.position.copy(view);
+    const change = () => fit();
+    controls.addEventListener('change', change);
+    resetRef.current = () => { camera.position.set(10, 5, 6); fit(); controls.update(); };
+    const key = (event: KeyboardEvent) => {
+      if (!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home'].includes(event.key)) return;
+      event.preventDefault();
+      if (event.key === 'Home') { resetRef.current?.(); return; }
+      const spherical = new THREE.Spherical().setFromVector3(camera.position);
+      spherical.theta += event.key === 'ArrowLeft' ? -.12 : event.key === 'ArrowRight' ? .12 : 0;
+      spherical.phi = THREE.MathUtils.clamp(spherical.phi + (event.key === 'ArrowUp' ? -.1 : event.key === 'ArrowDown' ? .1 : 0), .25, Math.PI - .25);
+      camera.position.setFromSpherical(spherical); fit(); controls.update();
+    };
+    element.addEventListener('keydown', key);
+    const resize = new ResizeObserver(fit);
+    resize.observe(element);
+    const observer = new IntersectionObserver(entries => { visible = entries[0].isIntersecting; sync(); });
+    observer.observe(element);
+    const motionChange = () => { setReduced(media.matches); sync(); };
+    media.addEventListener('change', motionChange);
+    document.addEventListener('visibilitychange', sync);
+    const contextLost = (event: Event) => { event.preventDefault(); lost = true; cancelAnimationFrame(frame); setFailed(true); };
+    renderer.domElement.addEventListener('webglcontextlost', contextLost);
+    pose(0);
     return () => {
-      if (animationRef.current) {
-        cancelAnimationFrame(animationRef.current);
-      }
-      canvas.removeEventListener('pointerdown', handleMouseDown);
-      window.removeEventListener('pointermove', handleMouseMove);
-      window.removeEventListener('pointerup', handleMouseUp);
-      window.removeEventListener('pointercancel', handleMouseUp);
-      resize.disconnect();
-      shipModelRef.current?.dispose();
-      shipModelRef.current = null;
-      renderRef.current = null;
-      if (containerRef.current && renderer.domElement.parentNode) {
-        containerRef.current.removeChild(renderer.domElement);
-      }
-      renderer.dispose();
-      renderer.forceContextLoss();
+      disposed = true; cancelAnimationFrame(frame); syncRef.current = null;
+      resetRef.current = null; controls.removeEventListener('change', change); controls.dispose(); element.removeEventListener('keydown', key);
+      resize.disconnect(); observer.disconnect(); media.removeEventListener('change', motionChange);
+      document.removeEventListener('visibilitychange', sync);
+      renderer.domElement.removeEventListener('webglcontextlost', contextLost);
+      ship.dispose(); lighting.dispose(); dustGeometry.dispose(); dustMaterial.dispose();
+      renderer.dispose(); renderer.forceContextLoss(); renderer.domElement.remove();
     };
-  }, [width, height]); // Only re-initialize if size changes
+  }, [skinColor, accentColor, world]);
 
-  // Update ship color when skinColor prop changes
-  useEffect(() => {
-    if (!shipModelRef.current || !sceneRef.current) return;
-
-    // Remove old ship
-    sceneRef.current.remove(shipModelRef.current.group);
-    shipModelRef.current.dispose();
-
-    // Create new ship with new color
-    const newShip = new ShipModel(skinColor, accentColor);
-    newShip.group.position.y = shipModelRef.current.group.position.y;
-    newShip.group.rotation.copy(shipModelRef.current.group.rotation);
-    sceneRef.current.add(newShip.group);
-    shipModelRef.current = newShip;
-    renderRef.current?.();
-  }, [skinColor, accentColor]);
-
-  return (
-    <div id="ship-preview-wrapper">
-      <div id="ship-preview-canvas" ref={containerRef} tabIndex={0} role="group" aria-label="Aircraft preview. Drag or use arrow keys to rotate." onKeyDown={e => {
-        if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
-        e.preventDefault();
-        if (e.key === 'ArrowLeft') rotationRef.current.y -= .15;
-        if (e.key === 'ArrowRight') rotationRef.current.y += .15;
-        if (e.key === 'ArrowUp') rotationRef.current.x = Math.max(-Math.PI / 3, rotationRef.current.x - .1);
-        if (e.key === 'ArrowDown') rotationRef.current.x = Math.min(Math.PI / 3, rotationRef.current.x + .1);
-      }} />
-      <div id="ship-preview-hint">DRAG OR USE ARROW KEYS TO ROTATE</div>
-    </div>
-  );
+  return <div id="ship-preview-wrapper">
+    <div id="ship-preview-canvas" ref={host} tabIndex={0} style={{ background: atmosphereBackground(world) }} role="group" aria-label="Scout preview. Drag or use arrow keys to rotate; Home resets the view." />
+    {!failed && <button className="preview-reset" type="button" onClick={() => resetRef.current?.()}>Reset view</button>}
+    {failed ? <div className="ship-preview-static" role="img" aria-label="Static scout silhouette">
+      <svg viewBox="0 0 240 100" aria-hidden="true"><path fill={skinColor} d="m120 8 10 39 96 12-1 10-95-5-2 24h-16l-2-24-95 5-1-10 96-12Z"/><path fill={accentColor} d="M45 57h36v4H45zm114 0h36v4h-36z"/></svg>
+      <span>Static preview · Flight study unavailable</span>
+    </div> : <button type="button" className="preview-motion" disabled={reduced} aria-pressed={paused || reduced} onClick={() => {
+      pausedRef.current = !paused; setPaused(!paused); syncRef.current?.();
+    }}>{reduced ? 'Reduced motion' : paused ? 'Resume motion' : 'Pause motion'}</button>}
+  </div>;
 };

@@ -62,14 +62,17 @@ export class SkyManager {
       uniforms: {
         zenith: { value: new THREE.Color(this.cfg.zenith) }, middle: { value: new THREE.Color(this.cfg.middle) },
         horizon: { value: new THREE.Color(this.cfg.horizon) }, ground: { value: new THREE.Color(this.cfg.ground) },
-        sunColor: { value: new THREE.Color(this.cfg.sunColor) }, sunDirection: { value: this.sunDirection },
+        sunColor: { value: new THREE.Color(this.cfg.sunColor).multiplyScalar(this.cfg.sunStrength) }, sunDirection: { value: this.sunDirection },
         sunRadius: { value: this.cfg.sunAngularRadius }, cloudStrength: { value: this.cfg.cloudStrength },
+        cloudScale: { value: this.cfg.cloudScale }, cloudCoverage: { value: this.cfg.cloudCoverage },
+        cloudOffset: { value: new THREE.Vector3(...this.cfg.cloudOffset) },
       },
       vertexShader: vertex,
       fragmentShader: `
         varying vec3 vPosition;
         uniform vec3 zenith, middle, horizon, ground, sunColor, sunDirection;
-        uniform float sunRadius, cloudStrength;
+        uniform float sunRadius, cloudStrength, cloudScale, cloudCoverage;
+        uniform vec3 cloudOffset;
         ${noise}
         void main() {
           vec3 d = normalize(vPosition);
@@ -80,12 +83,12 @@ export class SkyManager {
           float facing = max(dot(d, sunDirection), 0.0);
           sky += sunColor * pow(facing, 10.0) * 0.16;
           sky += sunColor * pow(facing, 180.0) * 0.24;
-          float disc = smoothstep(cos(sunRadius * 1.25), cos(sunRadius), facing);
+          float disc = smoothstep(cos(sunRadius * 1.25), cos(sunRadius), facing) * smoothstep(-0.02, 0.0, sunDirection.y);
           sky += sunColor * disc * 2.5;
           // Sparse, stretched cirrus. Fixed world direction avoids seams and swimming.
-          vec3 cloudPos = d * vec3(5.0, 28.0, 5.0);
+          vec3 cloudPos = d * vec3(5.0, 28.0, 5.0) * cloudScale + cloudOffset;
           float cloud = noise3(cloudPos) * 0.7 + noise3(cloudPos * 2.1) * 0.3;
-          float wisps = smoothstep(0.52, 0.78, cloud);
+          float wisps = smoothstep(cloudCoverage, cloudCoverage + 0.26, cloud);
           float veil = smoothstep(0.08, 0.25, d.y) * (1.0 - smoothstep(0.4, 0.7, d.y));
           sky += mix(middle, sunColor, pow(facing, 4.0)) * wisps * veil * cloudStrength;
           gl_FragColor = vec4(sky, 1.0);
@@ -93,7 +96,7 @@ export class SkyManager {
       `,
     });
     const dome = new THREE.Mesh(new THREE.SphereGeometry(this.cfg.radius, 32, 16), material);
-    dome.name = 'Continuous dusk atmosphere';
+    dome.name = 'Procedural planetary atmosphere';
     dome.renderOrder = -1000;
     return dome;
   }
@@ -126,7 +129,7 @@ export class SkyManager {
         lowColor: { value: new THREE.Color(low) }, highColor: { value: new THREE.Color(high) },
         sunDirection: { value: this.sunDirection }, haze: { value: new THREE.Color(this.cfg.middle) },
         horizon: { value: new THREE.Color(this.cfg.horizon) }, zenith: { value: new THREE.Color(this.cfg.zenith) },
-        sunColor: { value: new THREE.Color(this.cfg.sunColor) },
+        sunColor: { value: new THREE.Color(this.cfg.sunColor).multiplyScalar(this.cfg.sunStrength) },
         hazeDepth: { value: this.cfg.celestialHaze },
         banded: { value: banded ? 1 : 0 },
       },
@@ -177,7 +180,7 @@ export class SkyManager {
         tint: { value: new THREE.Color('#bfb7af') }, sunLocal: { value: localSun }, bodyRadius: { value: this.cfg.planet.radius },
         horizon: { value: new THREE.Color(this.cfg.horizon) }, middle: { value: new THREE.Color(this.cfg.middle) },
         zenith: { value: new THREE.Color(this.cfg.zenith) }, hazeDepth: { value: this.cfg.celestialHaze },
-        sunColor: { value: new THREE.Color(this.cfg.sunColor) }, sunDirection: { value: this.sunDirection },
+        sunColor: { value: new THREE.Color(this.cfg.sunColor).multiplyScalar(this.cfg.sunStrength) }, sunDirection: { value: this.sunDirection },
       },
       vertexShader: vertex,
       fragmentShader: `

@@ -10,6 +10,7 @@ export class SimulationClock {
     }
   }
   reset() { this.remainder = 0; }
+  get alpha() { return Math.max(0, Math.min(1, this.remainder / this.step)); }
 }
 
 export function randomStream(seed: number): () => number {

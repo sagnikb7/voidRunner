@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
-import { WorldProfile } from '../engine/WorldProfile';
+import { Bird } from 'lucide-react';
+export { WorldPreview as WorldArt } from './WorldPreview';
 
 export class PreviewBoundary extends React.Component<{ children: React.ReactNode }, { failed: boolean }> {
   state = { failed: false };
@@ -23,10 +24,8 @@ export function Metric({ label, value, unit }: { label: string; value: React.Rea
 }
 export function Brand() {
   return <span className="brand">
-    <svg width="27" height="30" viewBox="0 0 27 30" fill="none" aria-hidden="true">
-      <path d="M2 4L13.5 26 25 4M8 4L13.5 15 19 4" stroke="currentColor" strokeWidth="2" />
-    </svg>
-    <span>Void Runner<small>Flight division</small>
+    <Bird size={30} strokeWidth={1.5} aria-hidden="true" />
+    <span>Garuda Aerospace<small>Flight operations</small>
     </span>
   </span>;
 }
@@ -78,13 +77,4 @@ export function Controls() {
       </dd>
     </div>
   </dl>;
-}
-export function WorldArt({ world }: { world: WorldProfile }) {
-  return <div className={'world-art world-art--' + world.kind} aria-hidden="true">
-    <div className="orbit orbit--one" />
-    <div className="orbit orbit--two" />
-    <div className="survey-planet" style={{ background: 'radial-gradient(circle at 28% 25%, ' + world.terrain.colors[2] + ', ' + world.terrain.colors[0] + ' 48%, #0c1115 85%)' }} />
-    <span className="art-coordinate">{world.code.slice(0, 4)} / {world.code.slice(4)}<br />Surface survey · 01</span>
-    <span className="art-caption">{world.classification}</span>
-  </div>;
 }

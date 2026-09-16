@@ -7,8 +7,12 @@ const skyConfig = {
   horizon: '#b88779',
   ground: '#776778',
   sunColor: '#ffe0b5',
+  sunStrength: 1,
   sunAngularRadius: 0.016,
   cloudStrength: 0.045,
+  cloudScale: 1,
+  cloudCoverage: 0.52,
+  cloudOffset: [0, 0, 0] as [number, number, number],
   hazeDensity: 0.0035,
   stars: { count: 1400, radius: 2400, brightness: 0.55 },
   planet: {

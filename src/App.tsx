@@ -1,11 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Compass, Plane, BookOpen, ArrowUpRight, Shuffle, User, Route, Coins, Gauge, Mountain, Timer, Zap, FileText, RotateCcw } from 'lucide-react';
+import { FlightRecord } from './engine/FlightRecord';
+import { FlightHUD, FlightWarning } from './components/FlightHUD';
+import { FlightEffects, EffectsControl, EffectsLevel, effectsGain } from './components/FlightEffects';
 import { GameEngine, GameStats } from './engine/GameEngine';
 import { PersistenceService, UserData } from './engine/PersistenceService';
 import { ShipPreview } from './components/ShipPreview';
 import { Brand, Button, Controls, Metric, Modal, PreviewBoundary, WorldArt } from './components/Interface';
 import { MusicManager } from './engine/MusicManager';
 import { CONFIG } from './engine/constants';
-import { createWorld, parseWorldCode } from './engine/WorldProfile';
+import { createWorld, discoverWorld, parseWorldCode } from './engine/WorldProfile';
 
 const LIVERIES = [
   { name: 'Ceramic', skin: '#c3ced8', accentColor: '#d79a64' },
@@ -29,10 +33,15 @@ export default function App() {
   const [manual, setManual] = useState(false);
   const [paused, setPaused] = useState(false);
   const [ready, setReady] = useState(false);
+  const [effects, setEffects] = useState<EffectsLevel>('standard');
+  const effectsRef = useRef(effects);
+  effectsRef.current = effects;
+  useEffect(() => { engine.current?.setEffectsIntensity(effectsGain(effects)); }, [effects]);
   const [stats, setStats] = useState(INITIAL);
   const [region, setRegion] = useState('Departure zone');
   const [reason, setReason] = useState('');
   const [earned, setEarned] = useState(0);
+  const [record, setRecord] = useState(() => new FlightRecord().snapshot());
   const container = useRef<HTMLDivElement>(null);
   const reticle = useRef<HTMLDivElement>(null);
   const engine = useRef<GameEngine | null>(null);
@@ -42,7 +51,10 @@ export default function App() {
   const pause = useCallback((value: boolean) => {
     pauseRef.current = value; engine.current?.setPaused(value); setPaused(value);
   }, []);
-  useEffect(() => { heading.current?.focus(); }, [screen, !!user]);
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => heading.current?.focus({ preventScroll: true }));
+    return () => cancelAnimationFrame(frame);
+  }, [screen, !!user]);
   useEffect(() => {
     if (screen !== 'playing') return;
     const key = (e: KeyboardEvent) => {
@@ -55,12 +67,16 @@ export default function App() {
   }, [screen, pause]);
   useEffect(() => {
     if (screen !== 'playing' || !container.current || !user) return;
+    const flightContainer = container.current;
     let disposed = false, completed = false, frame = 0;
     let game: GameEngine | undefined;
     const music = new MusicManager();
+    const initialize = () => {
+    if (disposed) return;
     try {
-      game = new GameEngine(container.current, user.upgrades, world);
+      game = new GameEngine(flightContainer, user.upgrades, world);
       engine.current = game;
+      game.setEffectsIntensity(effectsGain(effectsRef.current));
       music.start();
       game.onAim = (x, y, visible) => {
         if (!reticle.current) return;
@@ -74,6 +90,7 @@ export default function App() {
         const credits = Math.floor(game.points);
         const updated = { ...user, totalPoints: user.totalPoints + credits };
         PersistenceService.saveUser(updated); setUser(updated);
+        setRecord(game.flightRecord.snapshot());
         setEarned(credits); setReason(message); setScreen('result'); pause(false);
       };
       game.onGameOver = message => finish.current(message);
@@ -83,12 +100,15 @@ export default function App() {
       console.error('Flight initialization failed', e);
       setError('The flight renderer could not start. Check that WebGL is enabled, then try again.'); setScreen('mission');
     }
-    return () => { disposed = true; cancelAnimationFrame(frame); music.stop(); game?.dispose(); engine.current = null; finish.current = () => { }; };
+    };
+    // Allow the loading state to paint before synchronous WebGL/terrain setup.
+    let startupFrame = requestAnimationFrame(() => { startupFrame = requestAnimationFrame(initialize); });
+    return () => { disposed = true; cancelAnimationFrame(startupFrame); cancelAnimationFrame(frame); music.stop(); game?.dispose(); engine.current = null; finish.current = () => { }; };
     // Pilot and equipment are a launch snapshot; banking credits must not restart the engine.
   }, [screen, world]);
   const launch = () => { setStats(INITIAL); setRegion('Departure zone'); setReady(false); setError(''); pause(false); setScreen('playing'); };
   const save = (updated: UserData) => { PersistenceService.saveUser(updated); setUser(updated); };
-  const nextWorld = () => { const next = createWorld(); setWorld(next); setCode(next.code); setError(''); setCodeError(''); setNotice('New destination prepared.'); };
+  const nextWorld = () => { const next = discoverWorld(world); setWorld(next); setCode(next.code); setError(''); setCodeError(''); setNotice('New destination prepared.'); };
   const applyCode = (e: React.FormEvent) => {
     e.preventDefault(); const seed = parseWorldCode(code.trim());
     if (seed === null) { setCodeError('Enter an 8-character world code using 0–9 and A–F.'); return; }
@@ -100,25 +120,21 @@ export default function App() {
     <section className="login-story">
       <Brand />
       <div>
-        <p className="eyebrow">Low-altitude exploration</p>
         <h1>Beyond<br />known airspace.</h1>
         <p className="lead">One craft. Uncharted terrain.<br />Find your line across a new world.</p>
       </div>
-      <span className="label">Procedural worlds / Precision flight</span>
       <div className="login-orbit" aria-hidden="true" />
     </section>
     <main className="login-entry">
-      <form className="entry-form" onSubmit={e => { e.preventDefault(); if (callsign.trim()) { setUser(PersistenceService.login(callsign.trim())); setScreen('mission'); } }}>
-        <p className="eyebrow">Pilot access</p>
-        <h2>Prepare for departure.</h2>
-        <p className="muted">Enter a callsign to create or resume your local pilot profile.</p>
+      <form key="pilot-entry" className="entry-form panel" autoComplete="off" onSubmit={e => { e.preventDefault(); if (callsign.trim()) { setUser(PersistenceService.login(callsign.trim())); setScreen('mission'); } }}>
+        <h2>Your callsign</h2>
+        <p className="muted">Choose a pilot name to start or resume.</p>
         <label htmlFor="callsign">Callsign</label>
-        <input id="callsign" autoComplete="username" maxLength={24} required value={callsign} onChange={e => setCallsign(e.target.value)} placeholder="Your pilot name" />
+        <input id="callsign" name="pilot-callsign" type="text" autoComplete="off" spellCheck={false} maxLength={24} required value={callsign} onChange={e => setCallsign(e.target.value)} placeholder="Your pilot name" />
         <Button variant="primary" type="submit" disabled={!callsign.trim()}>Continue <span aria-hidden="true">↗</span>
         </Button>
-        <p className="fineprint">No account or password required. Progress is stored in this browser when local storage is available.</p>
+        <p className="fineprint">No account needed. Progress is saved in this browser.</p>
       </form>
-      <span className="login-footer">VOID RUNNER / FLIGHT OPERATIONS</span>
     </main>
   </div>;
 
@@ -127,70 +143,47 @@ export default function App() {
   const saving = (n: number) => Math.round(n * CONFIG.fuel.upgradeEfficiency * 100);
   const activeLivery = LIVERIES.find(p => p.skin === user.upgrades.skin && p.accentColor === user.upgrades.accentColor)?.name ?? 'Custom';
   return <>
-    {screen === 'playing' ? <main className="flight">
+    {screen === 'playing' ? <main className="flight" data-boosting={stats.boosting && !stats.isCrashing} data-crashing={stats.isCrashing}>
       <div className="flight-canvas" ref={container} />
       <div className="flight-vignette" />
-      <div className="flight-top">
-        <div>
-          <p className="eyebrow">{world.name} / {world.code}</p>
-          <p className="region">{region}</p>
-        </div>
-        <Button onClick={() => pause(true)}>Pause <kbd>Esc</kbd>
-        </Button>
-      </div>
+      <FlightEffects stats={stats} level={effects} />
       <div ref={reticle} className="flight-reticle" aria-hidden="true">
         <i />
         <b />
       </div>
-      {!ready && <div className="flight-loading" role="status">Preparing terrain…</div>}
-      <div className="flight-warning" role="status">{stats.warning || stats.statusMessage}</div>
-      <div className="flight-bottom">
-        <div className="instrument-cluster">
-          <Metric label="Airspeed" value={number(stats.speed)} unit="km/h" />
-          <Metric label="Ground clearance" value={number(Math.max(0, stats.clearance))} unit="m" />
-          <span className="flight-mode">{stats.boosting ? 'Boost active' : 'Cruise'}</span>
-        </div>
-        <div className="flight-resources">
-          <div className="flight-altitude">Altitude <span>{number(stats.alt)} m</span>
-          </div>
-          {CONFIG.fuel.enabled && <label>Plasma reserve <span>{Math.max(0, Math.round(stats.fuel / stats.maxFuel * 100))}%</span>
-            <meter min="0" max={stats.maxFuel} low={stats.maxFuel * .25} value={Math.max(0, stats.fuel)} />
-          </label>}
-          <div className="flight-totals">
-            <span>{(stats.dist / 1000).toFixed(2)} km</span>
-            <span>{number(stats.points)} cr</span>
-          </div>
-        </div>
-      </div>
+      {!ready && <div className="flight-loading" role="status"><span className="loading-orbit" aria-hidden="true" />Preparing terrain…</div>}
+      <FlightWarning warning={stats.warning} motion={effects !== 'off'} />
+      <FlightHUD stats={stats} fuelEnabled={CONFIG.fuel.enabled} onPause={() => pause(true)} />
       {paused && <Modal title="Flight paused" onClose={() => pause(false)}>
-        <p className="muted">{world.name} · {world.code}</p>
+        <p className="muted">{world.name} · {region} · {world.conditions.timeOfDay}</p>
+        <p className="fineprint">{(stats.dist / 1000).toFixed(2)} km flown · {number(stats.points)} credits earned · {world.code}</p>
+        <p className="fineprint">Altitude {number(stats.alt)} m · Ground clearance {number(Math.max(0, stats.clearance))} m</p>
         <Controls />
+        <EffectsControl value={effects} onChange={setEffects} />
         <div className="dialog-actions">
           <Button variant="primary" onClick={() => pause(false)}>Resume flight</Button>
           <Button onClick={() => finish.current('Flight ended by pilot')}>End flight & bank credits</Button>
         </div>
-        <p className="fineprint">Ending the flight saves earned credits and opens the flight report.</p>
       </Modal>}
-    </main> : <div className="app-shell">
+    </main> : <div className={'app-shell app-shell--workspace'}>
       <header className="app-header">
         <Brand />
         <nav aria-label="Primary">
-          <Button variant="quiet" aria-current={screen === 'mission' ? 'page' : undefined} onClick={() => { setScreen('mission'); setNotice(''); }}>Mission</Button>
-          <Button variant="quiet" aria-current={screen === 'hangar' ? 'page' : undefined} onClick={() => { setScreen('hangar'); setNotice(''); }}>Hangar</Button>
+          <Button variant="quiet" aria-current={screen === 'mission' ? 'page' : undefined} onClick={() => { setScreen('mission'); setNotice(''); }}><Compass aria-hidden="true" />Mission</Button>
+          <Button variant="quiet" aria-current={screen === 'hangar' ? 'page' : undefined} onClick={() => { setScreen('hangar'); setNotice(''); }}><Plane aria-hidden="true" />Hangar</Button>
         </nav>
         <div className="pilot">
-          <span>{user.username}<small>{number(user.totalPoints)} credits</small>
+          <span><span className="pilot-name"><User size={14} strokeWidth={1.6} aria-hidden="true" />{user.username}</span><small>{number(user.totalPoints)} credits</small>
           </span>
           <Button variant="quiet" onClick={logout}>Switch pilot</Button>
         </div>
       </header>
-      <main className="workspace">
+      <main key={screen} className="workspace">
         <div className="page-heading">
           <div>
-            <p className="eyebrow">{screen === 'hangar' ? 'Aircraft & equipment' : screen === 'result' ? 'Post-flight assessment' : 'Flight operations'}</p>
-            <h1 ref={heading} tabIndex={-1}>{screen === 'hangar' ? 'Your aircraft.' : screen === 'result' ? 'Flight report.' : 'Next departure.'}</h1>
+            <h1 ref={heading} tabIndex={-1}>{screen === 'hangar' ? 'Aircraft' : screen === 'result' ? 'Flight report' : 'Destination'}</h1>
           </div>
-          <Button variant="quiet" onClick={() => setManual(true)}>Flight manual ↗</Button>
+          <Button variant="quiet" onClick={() => setManual(true)}><BookOpen aria-hidden="true" />Flight manual</Button>
         </div>
         {error && <p className="message message--error" role="alert">{error}</p>}<div className="sr-only" role="status">{notice}</div>
         {screen === 'mission' && <div className="mission-grid">
@@ -199,73 +192,46 @@ export default function App() {
             <div className="panel-body">
               <div className="section-heading">
                 <div>
-                  <p className="eyebrow">Selected destination</p>
                   <h2>{world.name}</h2>
                 </div>
                 <span className="tag">{world.kind}</span>
               </div>
-              <p className="muted">{world.description}</p>
               <div className="destination-specs">
-                <Metric label="Atmosphere" value={world.atmosphereLabel} />
+                <Metric label="Conditions" value={world.conditions.timeOfDay + ' / ' + world.conditions.weather} />
                 <Metric label="Surface regions" value={world.terrain.regions.join(' / ')} />
-              </div>
-              <div className="destination-actions">
-                <Button variant="primary" onClick={launch}>Launch flight <span aria-hidden="true">↗</span>
-                </Button>
-                <Button onClick={nextWorld}>New destination</Button>
               </div>
             </div>
           </section>
           <aside className="mission-aside">
             <section className="panel panel-body">
-              <p className="eyebrow">Flight readiness</p>
-              <h2>Scout / 01</h2>
-              <p className="muted">Low-altitude survey craft</p>
-              <div className="readiness-row">
-                <span>Livery</span>
-                <strong>{activeLivery}</strong>
-              </div>
-              <div className="readiness-row">
-                <span>Drive efficiency</span>
-                <strong>Level {level} / 5</strong>
-              </div>
-              <Button className="full-width" onClick={() => setScreen('hangar')}>Configure aircraft →</Button>
-            </section>
-            <section className="panel panel-body">
               <h3>Revisit a world</h3>
-              <p className="muted">Same code, same landscape. Save this code to return to this destination.</p>
-              <form onSubmit={applyCode}>
-                <label htmlFor="world-code">World code <small>Generator v{world.version}</small>
+              <p className="muted">Keep this code to return.</p>
+              <form key="destination-code" autoComplete="off" onSubmit={applyCode}>
+                <label htmlFor="world-code">World code
                 </label>
                 <div className="inline-field">
-                  <input id="world-code" value={code} maxLength={8} spellCheck={false} autoComplete="off" aria-invalid={!!codeError} aria-describedby={codeError ? 'code-error' : undefined} onChange={e => setCode(e.target.value.toUpperCase())} />
+                  <input id="world-code" name="destination-code" value={code} maxLength={8} spellCheck={false} autoComplete="off" aria-invalid={!!codeError} aria-describedby={codeError ? 'code-error' : undefined} onChange={e => setCode(e.target.value.toUpperCase())} />
                   <Button type="submit">Load</Button>
                 </div>
                 {codeError && <p id="code-error" className="field-error" role="alert">{codeError}</p>}
               </form>
             </section>
-            <p className="aside-note">Stay low. Read the terrain. Bank credits through distance{CONFIG.fuel.enabled ? ' and plasma pickups' : ''}.</p>
+            <section className="panel panel-body action-panel">
+              <Button variant="primary" className="full-width" onClick={launch}>Launch flight <ArrowUpRight aria-hidden="true" /></Button>
+              <Button className="full-width" onClick={nextWorld}><Shuffle aria-hidden="true" />New destination</Button>
+            </section>
           </aside>
         </div>}
         {screen === 'hangar' && <div className="hangar-grid">
           <section className="panel aircraft-panel">
-            <div className="panel-body section-heading">
-              <div>
-                <p className="eyebrow">Survey platform</p>
-                <h2>Scout / 01</h2>
-              </div>
-              <span className="tag">{activeLivery}</span>
-            </div>
             <PreviewBoundary>
-              <ShipPreview skinColor={user.upgrades.skin} accentColor={user.upgrades.accentColor} height={350} />
+              <ShipPreview skinColor={user.upgrades.skin} accentColor={user.upgrades.accentColor} world={world} height={350} />
             </PreviewBoundary>
             <div className="panel-body">
               <div className="section-heading">
-                <h3>Hull finish</h3>
-                <span className="muted">Included</span>
+                <h2>Scout / 01</h2>
               </div>
-              <div className="liveries">{LIVERIES.map(p => <button key={p.name} className="livery" aria-pressed={activeLivery === p.name} onClick={() => { save({ ...user, upgrades: { ...user.upgrades, skin: p.skin, accentColor: p.accentColor } }); setNotice(p.name + ' finish applied.'); }}>
-                <span className="swatch" style={{ background: 'linear-gradient(135deg, ' + p.skin + ' 65%, ' + p.accentColor + ' 65%)' }} />{p.name}</button>)}</div>
+              <p className="muted">Low-altitude survey craft · {activeLivery} finish</p>
             </div>
           </section>
           <aside className="mission-aside">
@@ -275,17 +241,17 @@ export default function App() {
                 <span className="tag">{level} / 5</span>
               </div>
               <h2>Drive efficiency</h2>
-              <p className="muted">Reduce plasma consumption without changing how your aircraft handles.</p>
+              <p className="muted">Lower plasma draw. Flight handling unchanged.</p>
               <div className="upgrade-levels" aria-label={'Level ' + level + ' of 5'}>{[1, 2, 3, 4, 5].map(n => <span key={n} className={n <= level ? 'filled' : ''} />)}</div>
               <div className="upgrade-comparison">
                 <Metric label="Current reduction" value={saving(level)} unit="%" />{level < 5 && <Metric label="Next reduction" value={saving(level + 1)} unit="%" />}</div>
               <Button variant="primary" className="full-width" disabled={level === 5 || !CONFIG.fuel.enabled || user.totalPoints < cost} onClick={() => { if (level >= 5 || user.totalPoints < cost) return; save({ ...user, totalPoints: user.totalPoints - cost, upgrades: { ...user.upgrades, fuelEfficiency: level + 1 } }); setNotice('Drive efficiency upgraded to level ' + (level + 1) + '.'); }}>{level === 5 ? 'Fully upgraded' : 'Upgrade · ' + number(cost) + ' cr'}</Button>
               <p className="fineprint">{!CONFIG.fuel.enabled ? 'Plasma is disabled for this build.' : level === 5 ? 'Maximum drive efficiency installed.' : user.totalPoints < cost ? number(cost - user.totalPoints) + ' more credits required.' : 'Balance after upgrade: ' + number(user.totalPoints - cost) + ' credits.'}</p>
             </section>
-            <section className="panel panel-body">
-              <h3>Designed for exploration</h3>
-              <p className="muted">Bank into turns, brake before a ridge, and boost through open terrain. Hull contact ends the flight.</p>
-              <Button onClick={() => setScreen('mission')}>Return to mission →</Button>
+            <section className="panel panel-body finish-panel">
+              <h3 id="hull-finish-label">Hull finish</h3>
+              <div className="liveries" role="group" aria-labelledby="hull-finish-label">{LIVERIES.map(p => <button key={p.name} className="livery" aria-pressed={activeLivery === p.name} onClick={() => { save({ ...user, upgrades: { ...user.upgrades, skin: p.skin, accentColor: p.accentColor } }); setNotice(p.name + ' finish applied.'); }}>
+                <span className="livery-colors" aria-hidden="true"><span className="swatch swatch--primary" title="Primary hull" style={{ background: p.skin }} /><span className="swatch swatch--secondary" title="Secondary trim" style={{ background: p.accentColor }} /></span><span>{p.name}</span></button>)}</div>
             </section>
           </aside>
         </div>}
@@ -293,37 +259,34 @@ export default function App() {
           <div className="report-visual">
             <WorldArt world={world} />
             <div className="panel-body">
-              <p className="eyebrow">Destination</p>
               <h2>{world.name}</h2>
               <p className="mono muted">{world.code}</p>
             </div>
           </div>
           <div className="report-content">
-            <span className="tag">Flight complete</span>
-            <h2>{reason === 'Flight ended by pilot' ? 'Back on the ground.' : 'Flight concluded.'}</h2>
-            <p className="muted">{reason.toLowerCase().replace(/^./, s => s.toUpperCase())}</p>
+            <div className="report-kicker"><FileText size={15} aria-hidden="true" /><span>Flight debrief</span></div>
+            <h2>{reason === 'Flight ended by pilot' ? 'Flight ended' : reason.toLowerCase().replace(/^./, s => s.toUpperCase())}</h2>
             <div className="report-metrics">
-              <Metric label="Distance covered" value={(stats.dist / 1000).toFixed(2)} unit="km" />
-              <Metric label="Credits earned" value={'+' + number(earned)} />
-              <Metric label="Available balance" value={number(user.totalPoints)} unit="cr" />
+              <div className="report-stat"><Route aria-hidden="true" /><Metric label="Distance covered" value={(record.distance / 1000).toFixed(2)} unit="km" /></div>
+              <div className="report-stat report-stat--reward"><Coins aria-hidden="true" /><Metric label="Credits banked" value={'+' + number(earned)} /></div>
+              <div className="report-stat"><Gauge aria-hidden="true" /><Metric label="Peak airspeed" value={number(record.peakSpeed)} unit="km/h" /></div>
+              <div className="report-stat"><Mountain aria-hidden="true" /><Metric label="Highest altitude" value={number(record.highestAltitude)} unit="m" /></div>
+              <div className="report-stat"><Timer aria-hidden="true" /><Metric label="Flight time" value={`${Math.floor(record.seconds / 60)}:${String(Math.floor(record.seconds % 60)).padStart(2, '0')}`} /></div>
+              {CONFIG.fuel.enabled && <div className="report-stat"><Zap aria-hidden="true" /><Metric label="Plasma pickups" value={number(record.recharges)} /></div>}
             </div>
             <div className="dialog-actions">
-              <Button variant="primary" onClick={launch}>Fly this world again ↗</Button>
-              <Button onClick={() => { nextWorld(); setScreen('mission'); }}>Explore a new world</Button>
-              <Button variant="quiet" onClick={() => setScreen('hangar')}>Review aircraft →</Button>
+              <Button variant="primary" onClick={launch}><RotateCcw aria-hidden="true" />Fly this world again</Button>
+              <Button onClick={() => { nextWorld(); setScreen('mission'); }}><Compass aria-hidden="true" />Explore a new world</Button>
             </div>
           </div>
         </section>}
       </main>
-      <footer className="app-footer">
-        <span>VOID RUNNER <span className="footer-divider">/</span> Flight division</span>
-        <span>Local pilot profile · World generator v{world.version}</span>
-      </footer>
     </div>}
     {manual && <Modal title="Flight manual" onClose={() => setManual(false)}>
       <p className="muted">The aircraft advances automatically. Bank to turn and use pitch to follow the terrain.</p>
       <Controls />
-      <p className="fineprint">Maintain ground clearance and stay below {CONFIG.altitude.warningThreshold} m altitude. Above {CONFIG.altitude.criticalThreshold} m, you have {CONFIG.altitude.criticalTimeout} seconds to descend. Terrain contact ends the flight.{CONFIG.fuel.enabled && ' Collect plasma markers to replenish fuel and earn credits.'} The flight marker shows your heading; weapons are not installed.</p>
+      <EffectsControl value={effects} onChange={setEffects} />
+      <p className="fineprint">Maintain ground clearance and stay below {CONFIG.altitude.warningThreshold} m altitude. Above {CONFIG.altitude.criticalThreshold} m, you have {CONFIG.altitude.criticalTimeout} seconds to descend. Terrain contact ends the flight.{CONFIG.fuel.enabled && ' Fly through plasma tower beams to replenish fuel and earn credits. Low, centered passes collect more plasma.'} The flight marker shows your heading; weapons are not installed.</p>
       <Button variant="primary" onClick={() => setManual(false)}>Understood</Button>
     </Modal>}
   </>;
