@@ -16,6 +16,7 @@ import { SkyManager } from './SkyManager';
 import { createWorld, WorldProfile } from './WorldProfile';
 import { createParticleTexture } from './ParticleTexture';
 import { CrashEffect } from './CrashEffect';
+import crashSound from '../../music/crash-explosion.wav';
 
 export interface GameStats {
   health: number;
@@ -106,6 +107,7 @@ export class GameEngine {
   private collisionPoint = new THREE.Vector3();
   private paused = false;
   private outputPass = new OutputPass();
+  private crashAudio: HTMLAudioElement;
 
   // Altitude Guardrails: Logic for high-altitude penalties
   private altWarning = "";
@@ -133,6 +135,9 @@ export class GameEngine {
   public onAim?: (x: number, y: number, visible: boolean) => void;
 
   constructor(container: HTMLElement, upgrades: Upgrades, public readonly world: WorldProfile = createWorld()) {
+    this.crashAudio = new Audio(crashSound);
+    this.crashAudio.preload = 'auto';
+    this.crashAudio.volume = .48;
     this.upgrades = upgrades;
     this.maxHealth = CONFIG.health.max + (this.upgrades.maxHealth * CONFIG.health.upgradeBonus);
     this.fuelDrainRate = CONFIG.fuel.drainRate * (1 - (this.upgrades.fuelEfficiency * CONFIG.fuel.upgradeEfficiency));
@@ -404,6 +409,8 @@ export class GameEngine {
     this.shakeTimer = CONFIG.crash.shakeTimerInitial;
     this.crashCameraQuaternion.copy(this.camera.quaternion);
     if (reason === 'CRASHED INTO TERRAIN') {
+      this.crashAudio.currentTime = 0;
+      this.crashAudio.play().catch(() => {});
       this.crashEffect = new CrashEffect(this.ship.group.position, this.ship.group.quaternion.clone());
       this.scene.add(this.crashEffect.group);
       this.ship.group.visible = false;
@@ -430,6 +437,8 @@ export class GameEngine {
    * a WebGL context (the browser kills the canvas after ~16) plus GPU memory.
    */
   public dispose() {
+    this.crashAudio.pause();
+    this.crashAudio.currentTime = 0;
     this.crashEffect?.dispose();
     window.removeEventListener('resize', this.onResizeBound);
 

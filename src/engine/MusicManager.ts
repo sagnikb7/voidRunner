@@ -1,127 +1,229 @@
-import silverWing from '../../music/Silver_Wing_Above_the_Crags.mp3';
-import beyondTheRidge from '../../music/Beyond_The_Ridge.mp3';
+import apexTrajectory from '../../music/radio/Apex_Trajectory.mp3';
+import gravityCurve from '../../music/radio/Gravity_Curve.mp3';
+import canyonGlide from '../../music/radio/Canyon_Glide.mp3';
+import velocityAtKeplerPrime from '../../music/radio/Velocity_at_Kepler_Prime.mp3';
 
-const CROSSFADE_MS  = 1000; // overlap window — outgoing fades out, incoming fades in simultaneously
-const FADE_IN_MS    = 1000; // initial fade-in on game start
-const TARGET_VOLUME = 0.3;  // background music level (0–1)
+export type RadioTrack = { title: string; src: string };
 
+export const RADIO_TRACKS: RadioTrack[] = [
+  { title: 'Apex Trajectory', src: apexTrajectory },
+  { title: 'Gravity Curve', src: gravityCurve },
+  { title: 'Canyon Glide', src: canyonGlide },
+  { title: 'Velocity at Kepler Prime', src: velocityAtKeplerPrime },
+];
+
+const CROSSFADE_MS = 4200;
+const FADE_IN_MS = 1400;
+const TARGET_VOLUME = 0.26;
+const PRELOAD_AHEAD_SECONDS = 12;
+const POLL_MS = 250;
+
+/** Two streaming decks support any playlist length without decoding every track up front. */
 export class MusicManager {
-  private tracks: [HTMLAudioElement, HTMLAudioElement];
-  private activeIdx = 0;          // which track is currently the "lead"
-  private crossfading = false;    // guard: only one crossfade at a time
+  private readonly decks: [HTMLAudioElement, HTMLAudioElement] = [new Audio(), new Audio()];
+  private readonly fadeIntervals: [ReturnType<typeof setInterval> | null, ReturnType<typeof setInterval> | null] = [null, null];
+  private readonly deckPositions: [number | null, number | null] = [null, null];
+  private readonly endedHandlers: [() => void, () => void];
+  private order: number[] = [];
+  private position = 0;
+  private activeDeck = 0;
+  private enabled = true;
+  private started = false;
   private stopped = false;
-  private resume = () => {
-    if (!this.stopped) this.tracks[this.activeIdx].play().catch(() => {});
-    document.removeEventListener('keydown', this.resume);
-    document.removeEventListener('click', this.resume);
-  };
-
-  // Per-track fade intervals so both can run independently
-  private fadeIntervals: [ReturnType<typeof setInterval> | null, ReturnType<typeof setInterval> | null] = [null, null];
+  private crossfading = false;
   private pollInterval: ReturnType<typeof setInterval> | null = null;
 
-  constructor() {
-    this.tracks = [new Audio(silverWing), new Audio(beyondTheRidge)];
-    for (const t of this.tracks) {
-      t.loop = false;
-      t.volume = 0;
+  private readonly resume = () => {
+    document.removeEventListener('keydown', this.resume);
+    document.removeEventListener('pointerdown', this.resume);
+    if (!this.stopped && this.enabled) this.playDeck(this.activeDeck, FADE_IN_MS);
+  };
+
+  constructor(
+    private readonly tracks: RadioTrack[] = RADIO_TRACKS,
+    private readonly onTrackChange: (track: RadioTrack) => void = () => {},
+  ) {
+    this.endedHandlers = [() => this.onEnded(0), () => this.onEnded(1)];
+    for (let i = 0; i < this.decks.length; i++) {
+      const deck = this.decks[i];
+      deck.preload = 'metadata';
+      deck.volume = 0;
+      deck.addEventListener('ended', this.endedHandlers[i]);
     }
   }
 
-  /** Begin playback — 1-second fade in on the first track, then seamless loop */
-  start() {
+  /** Pick one random order for this flight; preserve it for every later playlist repeat. */
+  start(enabled = true) {
+    if (this.started || !this.tracks.length) return;
+    this.started = true;
     this.stopped = false;
-    this.activeIdx = 0;
-    this.crossfading = false;
+    this.enabled = enabled;
+    this.order = this.tracks.map((_, index) => index);
+    for (let i = this.order.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [this.order[i], this.order[j]] = [this.order[j], this.order[i]];
+    }
 
-    const lead = this.tracks[0];
-    lead.currentTime = 0;
-    lead.volume = 0;
-    lead.play().catch(() => {
-      // Autoplay blocked — resume on first interaction
-      if (this.stopped) return;
-      document.addEventListener('keydown', this.resume, { once: true });
-      document.addEventListener('click', this.resume, { once: true });
-    });
-
-    this.rampVolume(0, TARGET_VOLUME, FADE_IN_MS);
-
-    // Poll every 200 ms — trigger crossfade when active track is ~1 s from ending
-    this.pollInterval = setInterval(() => {
-      if (this.stopped || this.crossfading) return;
-      const lead = this.tracks[this.activeIdx];
-      if (!lead.duration || isNaN(lead.duration)) return;
-
-      const remaining = (lead.duration - lead.currentTime) * 1000; // ms
-      if (remaining <= CROSSFADE_MS + 50) {  // 50 ms scheduling buffer
-        this.crossfade();
-      }
-    }, 200);
+    this.position = 0;
+    this.activeDeck = 0;
+    this.prepareTrack(0, 0, 'auto');
+    this.onTrackChange(this.tracks[this.order[0]]);
+    this.prepareNext();
+    if (this.enabled) this.playDeck(this.activeDeck, FADE_IN_MS);
+    this.pollInterval = setInterval(() => this.tick(), POLL_MS);
   }
 
-  /** Release playback and listeners immediately, including StrictMode teardown. */
+  setEnabled(enabled: boolean) {
+    if (this.enabled === enabled || this.stopped) return;
+    this.enabled = enabled;
+    if (!enabled) {
+      document.removeEventListener('keydown', this.resume);
+      document.removeEventListener('pointerdown', this.resume);
+      this.clearFades();
+      for (const deck of this.decks) {
+        deck.volume = 0;
+        deck.pause();
+      }
+      this.crossfading = false;
+      return;
+    }
+    if (this.started) this.playDeck(this.activeDeck, FADE_IN_MS);
+  }
+
+  /** Release timers, listeners, and both media streams when the flight ends. */
   stop() {
     this.stopped = true;
-    if (this.pollInterval !== null) {
-      clearInterval(this.pollInterval);
-      this.pollInterval = null;
-    }
+    if (this.pollInterval !== null) clearInterval(this.pollInterval);
+    this.pollInterval = null;
     document.removeEventListener('keydown', this.resume);
-    document.removeEventListener('click', this.resume);
-    this.fadeIntervals.forEach(id => { if (id !== null) clearInterval(id); });
-    this.fadeIntervals = [null, null];
-    for (const t of this.tracks) { t.pause(); t.currentTime = 0; t.volume = 0; }
+    document.removeEventListener('pointerdown', this.resume);
+    this.clearFades();
+    for (let i = 0; i < this.decks.length; i++) {
+      const deck = this.decks[i];
+      deck.removeEventListener('ended', this.endedHandlers[i]);
+      deck.pause();
+      deck.removeAttribute('src');
+      deck.load();
+    }
   }
 
-  // ---------------------------------------------------------------------------
-  // Private
-  // ---------------------------------------------------------------------------
+  private tick() {
+    if (this.stopped || !this.enabled || this.crossfading) return;
+    const lead = this.decks[this.activeDeck];
+    if (!Number.isFinite(lead.duration) || lead.duration <= 0) return;
+    const remaining = lead.duration - lead.currentTime;
+    if (remaining <= PRELOAD_AHEAD_SECONDS) {
+      const incoming = 1 - this.activeDeck;
+      if (this.deckPositions[incoming] !== this.nextPosition()) this.prepareTrack(incoming, this.nextPosition(), 'auto');
+      else if (this.decks[incoming].preload !== 'auto') {
+        this.decks[incoming].preload = 'auto';
+        this.decks[incoming].load();
+      }
+    }
+    if (remaining <= CROSSFADE_MS / 1000 + 0.1) {
+      const incoming = 1 - this.activeDeck;
+      if (this.deckPositions[incoming] === this.nextPosition() && this.decks[incoming].readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+        this.transition(true);
+      }
+    }
+  }
 
-  private crossfade() {
-    this.crossfading = true;
-    const outIdx = this.activeIdx;
-    const inIdx  = 1 - this.activeIdx;
-    this.activeIdx = inIdx;
+  private onEnded(deck: number) {
+    if (deck !== this.activeDeck || this.stopped || !this.enabled || this.crossfading) return;
+    this.transition(false);
+  }
 
-    const incoming = this.tracks[inIdx];
+  private transition(crossfade: boolean) {
+    const outgoingIndex = this.activeDeck;
+    const incomingIndex = 1 - outgoingIndex;
+    const nextPosition = this.nextPosition();
+    if (this.deckPositions[incomingIndex] !== nextPosition) this.prepareTrack(incomingIndex, nextPosition, 'auto');
+
+    const outgoing = this.decks[outgoingIndex];
+    const incoming = this.decks[incomingIndex];
+    this.position = nextPosition;
+    this.activeDeck = incomingIndex;
+    this.crossfading = crossfade;
+    this.onTrackChange(this.tracks[this.order[this.position]]);
     incoming.currentTime = 0;
     incoming.volume = 0;
-    incoming.play().catch(() => {});
 
-    // Both fades run simultaneously over the same 1-second window
-    this.rampVolume(inIdx,  TARGET_VOLUME, CROSSFADE_MS);
-    this.rampVolume(outIdx, 0, CROSSFADE_MS, () => {
-      this.tracks[outIdx].pause();
-      this.crossfading = false;
-    });
-  }
-
-  /**
-   * Smoothly ramp track[idx].volume to `target` over `ms` milliseconds.
-   * Cancels any existing ramp on that track first.
-   */
-  private rampVolume(idx: number, target: number, ms: number, onDone?: () => void) {
-    if (this.fadeIntervals[idx] !== null) {
-      clearInterval(this.fadeIntervals[idx]!);
-      this.fadeIntervals[idx] = null;
+    if (!crossfade) {
+      outgoing.pause();
+      outgoing.volume = 0;
+    } else {
+      this.rampVolume(outgoingIndex, 0, CROSSFADE_MS, () => {
+        outgoing.pause();
+        outgoing.currentTime = 0;
+        this.crossfading = false;
+        this.prepareNext();
+      });
     }
 
-    const audio = this.tracks[idx];
-    const steps  = Math.max(1, Math.round(ms / 16)); // ~60 fps steps
-    const step_ms = ms / steps;
-    const start  = audio.volume;
-    const delta  = (target - start) / steps;
-    let n = 0;
+    incoming.play().then(() => {
+      if (this.stopped || !this.enabled) return;
+      this.rampVolume(incomingIndex, TARGET_VOLUME, crossfade ? CROSSFADE_MS : FADE_IN_MS);
+      if (!crossfade) this.prepareNext();
+    }).catch(() => this.listenForGesture());
+  }
 
-    this.fadeIntervals[idx] = setInterval(() => {
-      n++;
-      audio.volume = Math.min(1, Math.max(0, start + delta * n));
-      if (n >= steps) {
-        clearInterval(this.fadeIntervals[idx]!);
-        this.fadeIntervals[idx] = null;
-        audio.volume = target;
+  private nextPosition() { return (this.position + 1) % this.order.length; }
+
+  private prepareNext() {
+    if (!this.order.length) return;
+    this.prepareTrack(1 - this.activeDeck, this.nextPosition());
+  }
+
+  private prepareTrack(deckIndex: number, playlistPosition: number, preload: 'metadata' | 'auto' = 'metadata') {
+    const deck = this.decks[deckIndex];
+    const track = this.tracks[this.order[playlistPosition % this.order.length]];
+    if (this.deckPositions[deckIndex] === playlistPosition && deck.src) return;
+    deck.pause();
+    deck.volume = 0;
+    deck.preload = preload;
+    deck.src = track.src;
+    deck.currentTime = 0;
+    this.deckPositions[deckIndex] = playlistPosition;
+    deck.load();
+  }
+
+  private playDeck(index: number, fadeMs: number) {
+    this.decks[index].play().then(() => {
+      if (!this.stopped && this.enabled) this.rampVolume(index, TARGET_VOLUME, fadeMs);
+    }).catch(() => this.listenForGesture());
+  }
+
+  private listenForGesture() {
+    if (this.stopped || !this.enabled) return;
+    document.addEventListener('keydown', this.resume, { once: true });
+    document.addEventListener('pointerdown', this.resume, { once: true });
+  }
+
+  private rampVolume(index: number, target: number, duration: number, onDone?: () => void) {
+    const prior = this.fadeIntervals[index];
+    if (prior !== null) clearInterval(prior);
+    const deck = this.decks[index];
+    const start = deck.volume;
+    const steps = Math.max(1, Math.ceil(duration / 24));
+    let step = 0;
+    const timer = setInterval(() => {
+      step++;
+      deck.volume = Math.max(0, Math.min(1, start + (target - start) * (step / steps)));
+      if (step >= steps) {
+        clearInterval(timer);
+        if (this.fadeIntervals[index] === timer) this.fadeIntervals[index] = null;
+        deck.volume = target;
         onDone?.();
       }
-    }, step_ms);
+    }, duration / steps);
+    this.fadeIntervals[index] = timer;
+  }
+
+  private clearFades() {
+    for (let i = 0; i < this.fadeIntervals.length; i++) {
+      const timer = this.fadeIntervals[i];
+      if (timer !== null) clearInterval(timer);
+      this.fadeIntervals[i] = null;
+    }
   }
 }

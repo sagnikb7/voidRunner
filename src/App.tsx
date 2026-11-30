@@ -1,13 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Compass, Plane, BookOpen, ArrowUpRight, Shuffle, User, Route, Coins, Gauge, Mountain, Timer, Zap, FileText, RotateCcw } from 'lucide-react';
 import { FlightRecord } from './engine/FlightRecord';
-import { FlightHUD, FlightWarning } from './components/FlightHUD';
+import { FlightHUD, FlightRadio, FlightWarning } from './components/FlightHUD';
 import { FlightEffects, EffectsControl, EffectsLevel, effectsGain } from './components/FlightEffects';
 import { GameEngine, GameStats } from './engine/GameEngine';
 import { PersistenceService, UserData } from './engine/PersistenceService';
 import { ShipPreview } from './components/ShipPreview';
 import { Brand, Button, Controls, Metric, Modal, PreviewBoundary, WorldArt } from './components/Interface';
-import { MusicManager } from './engine/MusicManager';
+import { MusicManager, RADIO_TRACKS } from './engine/MusicManager';
+import type { RadioTrack } from './engine/MusicManager';
 import { CONFIG } from './engine/constants';
 import { createWorld, discoverWorld, parseWorldCode } from './engine/WorldProfile';
 
@@ -38,6 +39,10 @@ export default function App() {
   effectsRef.current = effects;
   useEffect(() => { engine.current?.setEffectsIntensity(effectsGain(effects)); }, [effects]);
   const [stats, setStats] = useState(INITIAL);
+  const [musicEnabled, setMusicEnabled] = useState(true);
+  const musicEnabledRef = useRef(musicEnabled);
+  musicEnabledRef.current = musicEnabled;
+  const [radioTrack, setRadioTrack] = useState<RadioTrack | null>(null);
   const [region, setRegion] = useState('Departure zone');
   const [reason, setReason] = useState('');
   const [earned, setEarned] = useState(0);
@@ -45,12 +50,14 @@ export default function App() {
   const container = useRef<HTMLDivElement>(null);
   const reticle = useRef<HTMLDivElement>(null);
   const engine = useRef<GameEngine | null>(null);
+  const musicManager = useRef<MusicManager | null>(null);
   const pauseRef = useRef(false);
   const finish = useRef<(reason: string) => void>(() => { });
   const heading = useRef<HTMLHeadingElement>(null);
   const pause = useCallback((value: boolean) => {
     pauseRef.current = value; engine.current?.setPaused(value); setPaused(value);
   }, []);
+  useEffect(() => { musicManager.current?.setEnabled(musicEnabled); }, [musicEnabled]);
   useEffect(() => {
     const frame = requestAnimationFrame(() => heading.current?.focus({ preventScroll: true }));
     return () => cancelAnimationFrame(frame);
@@ -70,14 +77,15 @@ export default function App() {
     const flightContainer = container.current;
     let disposed = false, completed = false, frame = 0;
     let game: GameEngine | undefined;
-    const music = new MusicManager();
+    const music = new MusicManager(RADIO_TRACKS, setRadioTrack);
+    musicManager.current = music;
     const initialize = () => {
     if (disposed) return;
     try {
       game = new GameEngine(flightContainer, user.upgrades, world);
       engine.current = game;
       game.setEffectsIntensity(effectsGain(effectsRef.current));
-      music.start();
+      music.start(musicEnabledRef.current);
       game.onAim = (x, y, visible) => {
         if (!reticle.current) return;
         Object.assign(reticle.current.style, { left: x + '%', top: y + '%', visibility: visible ? 'visible' : 'hidden' });
@@ -103,7 +111,7 @@ export default function App() {
     };
     // Allow the loading state to paint before synchronous WebGL/terrain setup.
     let startupFrame = requestAnimationFrame(() => { startupFrame = requestAnimationFrame(initialize); });
-    return () => { disposed = true; cancelAnimationFrame(startupFrame); cancelAnimationFrame(frame); music.stop(); game?.dispose(); engine.current = null; finish.current = () => { }; };
+    return () => { disposed = true; cancelAnimationFrame(startupFrame); cancelAnimationFrame(frame); music.stop(); if (musicManager.current === music) musicManager.current = null; game?.dispose(); engine.current = null; finish.current = () => { }; };
     // Pilot and equipment are a launch snapshot; banking credits must not restart the engine.
   }, [screen, world]);
   const launch = () => { setStats(INITIAL); setRegion('Departure zone'); setReady(false); setError(''); pause(false); setScreen('playing'); };
@@ -153,12 +161,13 @@ export default function App() {
       </div>
       {!ready && <div className="flight-loading" role="status"><span className="loading-orbit" aria-hidden="true" />Preparing terrain…</div>}
       <FlightWarning warning={stats.warning} motion={effects !== 'off'} />
-      <FlightHUD stats={stats} fuelEnabled={CONFIG.fuel.enabled} onPause={() => pause(true)} />
+      <FlightHUD stats={stats} fuelEnabled={CONFIG.fuel.enabled} track={radioTrack} musicEnabled={musicEnabled} onToggleMusic={() => setMusicEnabled(value => !value)} />
       {paused && <Modal title="Flight paused" onClose={() => pause(false)}>
         <p className="muted">{world.name} · {region} · {world.conditions.timeOfDay}</p>
         <p className="fineprint">{(stats.dist / 1000).toFixed(2)} km flown · {number(stats.points)} credits earned · {world.code}</p>
         <p className="fineprint">Altitude {number(stats.alt)} m · Ground clearance {number(Math.max(0, stats.clearance))} m</p>
         <Controls />
+        <FlightRadio track={radioTrack} enabled={musicEnabled} onToggle={() => setMusicEnabled(value => !value)} className="flight-radio--paused" />
         <EffectsControl value={effects} onChange={setEffects} />
         <div className="dialog-actions">
           <Button variant="primary" onClick={() => pause(false)}>Resume flight</Button>

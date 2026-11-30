@@ -93,10 +93,10 @@ export class ShipModel {
   }
 
   /** Set emissive intensity for each thruster independently. */
-  public setThrusterGlow(left: number, right: number): void {
-    this.glowMaterialLeft.emissiveIntensity  = left;
-    this.glowMaterialRight.emissiveIntensity = right;
-    this.thrusters.update(left, right);
+  public setThrusterGlow(left: number, right: number, boosting = false): void {
+    this.glowMaterialLeft.emissiveIntensity  = boosting ? 0 : left;
+    this.glowMaterialRight.emissiveIntensity = boosting ? 0 : right;
+    this.thrusters.update(left, right, boosting);
   }
 
   public setControlSurfaces(pitch: number, roll: number, dtScale: number) {

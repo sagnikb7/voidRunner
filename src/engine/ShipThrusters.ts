@@ -36,7 +36,7 @@ export class ShipThrusters {
     }
   }
 
-  update(left: number, right: number) {
+  update(left: number, right: number, boosting = false) {
     [left, right].forEach((value, index) => {
       const unit = this.units[index];
       const power = THREE.MathUtils.clamp(value / CONFIG.shipGlow.thrustTarget, 0, 1);
@@ -44,15 +44,18 @@ export class ShipThrusters {
       unit.plume.scale.y = length;
       unit.plume.position.z = -1.3 - .55 * length;
       unit.material.uniforms.strength.value = power * .65;
-      unit.light.intensity = power * 7;
-      (unit.halo.material as THREE.MeshBasicMaterial).opacity = power * .18;
+      unit.plume.visible = !boosting;
+      unit.light.intensity = boosting ? 0 : power * 7;
+      unit.halo.visible = !boosting;
+      (unit.halo.material as THREE.MeshBasicMaterial).opacity = boosting ? 0 : power * .18;
     });
     const speedCue = THREE.MathUtils.smoothstep(Math.max(left, right) / CONFIG.shipGlow.thrustTarget, .25, 1);
     this.trails.forEach(trail => {
-      trail.visible = speedCue > .01;
-      trail.scale.y = .5 + speedCue;
+      trail.visible = boosting || speedCue > .01;
+      const trailPower = boosting ? 1 : speedCue;
+      trail.scale.y = .5 + trailPower;
       trail.position.z = -.75 - 1.2 * trail.scale.y;
-      (trail.material as THREE.ShaderMaterial).uniforms.strength.value = speedCue * .3;
+      (trail.material as THREE.ShaderMaterial).uniforms.strength.value = trailPower * .3;
     });
   }
 }

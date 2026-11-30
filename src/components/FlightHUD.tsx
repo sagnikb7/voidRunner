@@ -1,15 +1,39 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Pause, TriangleAlert, Gauge, Zap } from 'lucide-react';
+import { TriangleAlert, Gauge, Zap, Radio, Volume2, VolumeX } from 'lucide-react';
 import type { GameStats } from '../engine/GameEngine';
-import { Button } from './Interface';
+import type { RadioTrack } from '../engine/MusicManager';
 
 export function FlightWarning({ warning, motion }: { warning: string; motion: boolean }) {
   const message = warning.startsWith('PULL UP') ? 'Pull up' : warning.startsWith('PULL BACK') ? 'Descend now' : warning.includes('HIGH ALTITUDE') ? 'High altitude · descend' : warning;
   return <div className="flight-warning" data-motion={motion} role="status" aria-atomic="true">{message && <><TriangleAlert size={17} aria-hidden="true" /><span>{message}</span></>}</div>;
 }
 
+export function FlightRadio({ track, enabled, onToggle, className = '' }: {
+  track: RadioTrack | null;
+  enabled: boolean;
+  onToggle: () => void;
+  className?: string;
+}) {
+  return <div className={`flight-radio ${className}`.trim()} role="group" aria-label="Flight radio">
+    <Radio size={17} aria-hidden="true" />
+    <div className="flight-radio__copy">
+      <span className="flight-radio__status">{enabled ? 'Flight radio · On' : 'Flight radio · Off'}</span>
+      <strong title={track?.title ?? 'Selecting a track'} aria-live="polite" aria-atomic="true">{track?.title ?? 'Selecting a track'}</strong>
+    </div>
+    <button type="button" className="flight-radio__toggle" aria-label={enabled ? 'Turn music off' : 'Turn music on'} title={enabled ? 'Turn music off' : 'Turn music on'} aria-pressed={enabled} onClick={onToggle}>
+      {enabled ? <Volume2 size={17} aria-hidden="true" /> : <VolumeX size={17} aria-hidden="true" />}
+    </button>
+  </div>;
+}
+
 /** Numeric readouts are sampled; safety cues always use current telemetry. */
-export function FlightHUD({ stats, fuelEnabled, onPause }: { stats: GameStats; fuelEnabled: boolean; onPause: () => void }) {
+export function FlightHUD({ stats, fuelEnabled, track, musicEnabled, onToggleMusic }: {
+  stats: GameStats;
+  fuelEnabled: boolean;
+  track: RadioTrack | null;
+  musicEnabled: boolean;
+  onToggleMusic: () => void;
+}) {
   const latest = useRef(stats);
   latest.current = stats;
   const [speed, setSpeed] = useState(0);
@@ -39,7 +63,8 @@ export function FlightHUD({ stats, fuelEnabled, onPause }: { stats: GameStats; f
         <meter aria-label="Plasma reserve" id="plasma-meter" min={0} max={1} low={.25} optimum={1} value={reserve} />
         <span className="hud-caption" role="status">{stats.statusMessage || (reserve <= .25 ? 'Low reserve' : 'Online')}</span>
       </div>}
-      <Button variant="quiet" className="hud-pause" aria-label="Pause flight" title="Pause flight (Esc)" onClick={onPause}><Pause size={16} aria-hidden="true" />Pause</Button>
+      <FlightRadio track={track} enabled={musicEnabled} onToggle={onToggleMusic} className="flight-radio--hud" />
     </div>
+    <span className="hud-pause-hint">Press ESC to pause</span>
   </section>;
 }

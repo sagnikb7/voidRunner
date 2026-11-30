@@ -2,12 +2,14 @@ import * as THREE from 'three';
 import { CONFIG } from './constants';
 import { Upgrades } from './PersistenceService';
 import { ShipModel } from './ShipModel';
+import { BoostSound } from './BoostSound';
 
 export class ShipController {
   public group: THREE.Group;
   public currentSpeed: number = CONFIG.speed.cruise;
   private shipModel: ShipModel;
   private keys: Record<string, boolean> = {};
+  private boostSound = new BoostSound();
 
   // Motion tracking for effects
   private lastSpeed: number = CONFIG.speed.cruise;
@@ -35,10 +37,19 @@ export class ShipController {
   // Bound listener references — kept so they can be removed in dispose()
   private onKeyDown = (e: KeyboardEvent) => {
     if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
-    this.keys[e.key.toLowerCase()] = true;
+    const key = e.key.toLowerCase();
+    if (key === 'shift' && !this.keys.shift) this.boostSound.start();
+    this.keys[key] = true;
   };
-  private onKeyUp = (e: KeyboardEvent) => { this.keys[e.key.toLowerCase()] = false; };
-  public resetInputs = () => { this.keys = {}; };
+  private onKeyUp = (e: KeyboardEvent) => {
+    const key = e.key.toLowerCase();
+    if (key === 'shift' && this.keys.shift) this.boostSound.stop();
+    this.keys[key] = false;
+  };
+  public resetInputs = () => {
+    if (this.keys.shift) this.boostSound.stop();
+    this.keys = {};
+  };
 
   private setupInputs() {
     window.addEventListener('keydown', this.onKeyDown);
@@ -51,6 +62,7 @@ export class ShipController {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.resetInputs);
+    this.boostSound.dispose();
     this.shipModel.dispose();
   }
 
@@ -83,6 +95,7 @@ export class ShipController {
     this.shipModel.setThrusterGlow(
       THREE.MathUtils.lerp(this.shipModel.glowMaterialLeft.emissiveIntensity,  leftTarget,  lerpRate),
       THREE.MathUtils.lerp(this.shipModel.glowMaterialRight.emissiveIntensity, rightTarget, lerpRate),
+      isThrusting,
     );
 
     // Speed Logic
