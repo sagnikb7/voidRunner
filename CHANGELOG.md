@@ -6,15 +6,17 @@ Notable changes to Void Runner. Changes remain unreleased until an explicit rele
 
 ### Added
 
+- Flight radio with per-flight shuffled ordering, same-order repeats, 4.2-second crossfades, track title and on/off toggle. Supplied tracks are re-encoded at 128 kbps. Shift boost now shows trails without engine/wing lights or plumes and plays start/loop/release nitro audio; terrain crashes use a fuller low-poly burst and impact audio. Vite development server uses strict port 5187.
+
 - Richer flight debrief with restrained metric icons, staggered reveal and six real session metrics: distance, banked credits, peak airspeed, highest altitude, simulation flight time and plasma pickups. Records exclude pause/crash animation time and reset per flight; no fabricated grades or new persistent history.
 
 - Semitranslucent HUD glass (76–80% opaque backing, 10 px blur), with fully opaque instrument text and denser warning cues for readability.
 
-- Bottom-center red warning cue with icon and a slow color pulse, stacked above HUD groups on narrow screens. Reduced motion and effects Off keep it static; critical-altitude wording is a stable “Descend now” instead of a rapidly changing countdown. Pause retains a visible text label.
+- Bottom-center red warning cue with icon and a slow color pulse, stacked above HUD groups on narrow screens. Reduced motion and effects Off keep it static; critical-altitude wording is a stable “Descend now” instead of a rapidly changing countdown.
 
 - Smooth render-only hull vibration above 85% of top speed, with bounded roll/pitch and frame-rate-independent intensity. Preserves simulation and aim; respects effects settings and reduced motion.
 
-- Compact split HUD: left airspeed/altitude/clearance, right plasma/pause; speed sampled at 4 Hz in 5 km/h steps and altitude at 2 Hz in 5 m steps, other live metrics use gauges and safety warnings stay immediate. Secondary flight context moves into pause. Mission/Hangar keep actions and equipment choices on the right, information on the left; revisit precedes launch. Equal square hull swatches, pilot icon and post-login heading focus clarify controls.
+- Compact split HUD: left airspeed/altitude/clearance, right plasma/radio; speed sampled at 4 Hz in 5 km/h steps and altitude at 2 Hz in 5 m steps, other live metrics use gauges and safety warnings stay immediate. Pause details hold secondary flight context; a small upper-left ESC hint replaces the pause button. Mission/Hangar keep actions and equipment choices on the right, information on the left; revisit precedes launch. Equal square hull swatches, pilot icon and post-login heading focus clarify controls.
 
 - Garuda Aerospace wordmark now uses Lucide's Bird symbol in place of Orbit, referencing the name's avian identity.
 

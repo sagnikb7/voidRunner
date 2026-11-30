@@ -92,7 +92,7 @@ Inputs add torque to angular velocity. Damping uses `damping^dtScale`; local X/Z
 | Q / E | Rudder left / right |
 | Shift | Thrust/boost |
 | Space | Brake toward minimum speed |
-| Escape | Pause/resume through the UI |
+| Escape | Pause/resume; the HUD shows “Press ESC to pause” |
 
 Bank-induced yaw comes from the world-space right vector, so a held bank continues turning after roll input is released. Gentle nose dip and downward displacement remain. Flaps respond to pitch/roll; yaw differentially changes thruster glow.
 
@@ -117,7 +117,7 @@ Altitude is `ship.y - terrain.groupYOffset`; ground clearance subtracts actual s
 
 Descending below 200 resets the critical timer. At critical altitude its warning takes precedence over the pull-up warning. Fuel disablement does not disable terrain collision or the altitude-loss timer; the high-altitude warning still mentions plasma even when that module is disabled.
 
-Hull health is initialized and emitted in stats but not reduced by gameplay. Collision is terminal rather than incremental damage. Crash animation lasts 0.5 seconds by default before the report.
+Hull health is initialized and emitted in stats but not reduced by gameplay. Collision is terminal rather than incremental damage. The impact burst settles for 1.1 seconds before the report and plays a short impact sound.
 
 ## Plasma rechargers
 
@@ -157,13 +157,13 @@ GameEngine smooths chase position/up/FOV, clamps the camera above terrain and pr
 
 ACES tone mapping, bloom and OutputPass preserve facets while emphasizing bright engines/plasma. Bloom is `0.35 + speedRatio × 0.15` where speedRatio spans internal minimum to maximum speed, not idle to cruise. Speed lines, shake and particle effects still contain render-frame-dependent/unseeded behavior.
 
-ShipModel retains the original procedural scout silhouette: long wings, slender fuselage, smoked canopy, twin nacelles and animated flaps. Refinements include material tuning, framed canopy, recessed engine intakes and tapered nozzle collars. Existing center/±7.8 clearance sampling and flight physics are unchanged; the original wing tips extend beyond those samples. ShipPreview owns an independent manually orbitable flight study with bounded bank/pitch, drifting procedural atmosphere, particles and exhaust. It fits the animated model envelope, supports pause/reduced motion and stops rendering while offscreen/hidden. Preview motion is illustrative, not a flight simulation or weapon system.
+ShipModel retains the original procedural scout silhouette: long wings, slender fuselage, smoked canopy, twin nacelles and animated flaps. Refinements include material tuning, framed canopy, recessed engine intakes and tapered nozzle collars. During Shift boost, engine/wing glow lights and plumes are hidden while the wing trails remain visible; start, loop and release nitro clips play while boost is held. Existing center/±7.8 clearance sampling and flight physics are unchanged; the original wing tips extend beyond those samples. ShipPreview owns an independent manually orbitable flight study with bounded bank/pitch, drifting procedural atmosphere, particles and exhaust. It fits the animated model envelope, supports pause/reduced motion and stops rendering while offscreen/hidden. Preview motion is illustrative, not a flight simulation or weapon system.
 
 ## UI, persistence and upgrades
 
 **Sources:** [App.tsx](src/App.tsx), [PersistenceService.ts](src/engine/PersistenceService.ts), [Interface.tsx](src/components/Interface.tsx)
 
-App uses `mission / hangar / playing / result` screen state plus local pilot access and modal state. Native dialogs handle manual/pause focus and Escape. The shared Flight Division UI replaces the old screen CSS imports.
+App uses `mission / hangar / playing / result` screen state plus local pilot access and modal state. Native dialogs handle manual/pause focus and Escape. The in-flight radio lives beside plasma at lower right; it shuffles the configured tracks at each flight start, crossfades over 4.2 seconds, and repeats the same order until the flight ends. Music is on by default; its toggle is available in the HUD and pause dialog. The shared Flight Division UI replaces the old screen CSS imports.
 
 Distance scoring adds 0.1 points per 3D world unit traveled during successful movement substeps; looping does not reset it. Plasma adds 500 per pickup. On terminal flight completion or explicit End flight & bank credits, App awards `floor(engine.points)` once. Closing/reloading the page mid-flight does not bank that in-flight score.
 

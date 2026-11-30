@@ -87,7 +87,7 @@ The hangar flight study follows a smooth 24-second cruise/burst cycle: accelerat
 - **Flight reticle:** 14px ring with short, translucent ticks (24px total span), a small center dot and restrained shadow. Keep the flight path unobstructed.
 - **Aircraft preview:** initial elevated side/three-quarter camera, manual drag/arrow-key orbit and Home/Reset view. Automatic motion uses ±8° bank, ±2° pitch, subtle bob, coordinated flaps and restrained exhaust. Dark atmospheric color and sparse particles imply flight without camera shake. Pause/reduced motion freezes automatic motion, not manual inspection. Rendering is capped at 30 fps / 1.5 pixel ratio and suspended offscreen or in a hidden tab. WebGL failure retains a static silhouette and usable finishes.
 - **Destination preview:** one unified planet card, with a transparent-canvas rotating globe over soft radial atmosphere colors on a dark backdrop. No hard split, empty gradient panel or terrain scene. A single conditions label and pause control keep the artwork quiet. Honor reduced motion, suspend offscreen/hidden rendering, and retain a static fallback. Animation is capped at 30 fps and pixel ratio at 1.5.
-- **Flight HUD:** two compact edge groups, sampled airspeed/altitude and graphical clearance/reserve; sampled altitude and exact clearance in pause details. One heading marker and a bottom-center warning cue. Only pause captures pointer input.
+- **Flight HUD:** lower-left flight instruments and lower-right plasma/radio pod; radio displays the current track and an on/off button. A small “Press ESC to pause” hint sits at upper left, and Escape opens the pause dialog. Keep warnings and the heading marker clear of these controls; only the radio toggle captures pointer input.
 
 ## Screen hierarchy
 

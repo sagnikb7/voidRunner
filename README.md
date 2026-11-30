@@ -17,7 +17,7 @@ npm run build
 
 The checked-in lockfile is `pnpm-lock.yaml`; prefer pnpm for dependency installation. The npm script commands above also work with pnpm. Use a modern Node version compatible with your package manager; tests use modern APIs such as `toReversed`.
 
-The production output is `dist/`. Deploy it to a static host. Menus are responsive; flying requires a keyboard and WebGL. Vite prints its actual development URL/port when it starts.
+The production output is `dist/`. Deploy it to a static host. Menus are responsive; flying requires a keyboard and WebGL. `pnpm dev` serves on `127.0.0.1:5187` and stops with an error if that port is occupied.
 
 ## Controls
 
@@ -29,7 +29,7 @@ The production output is `dist/`. Deploy it to a static host. Menus are responsi
 | Q / E | Rudder left / right |
 | Shift | Boost |
 | Space | Airbrake |
-| Escape | Pause / resume |
+| Escape | Pause / resume (shown as a small HUD hint) |
 
 The aircraft advances automatically. Follow the terrain, brake before sharp ridges, and collect plasma markers if fuel is enabled. Stay below 150 m altitude; above 200 m, descend within three seconds. Ground clearance and altitude are different instruments. Terrain contact ends the flight. Credits are awarded for distance and plasma pickups, then banked once when the flight ends.
 
@@ -51,7 +51,7 @@ Mission shows the selected destination and an eight-character hexadecimal world 
 
 The original low-poly scout silhouette and proportions are retained, with refined materials, a framed clearcoat canopy, recessed intakes and tapered nozzle collars. The hangar shares the selected planet's atmosphere colors and supports drag/arrow-key inspection with Home/Reset view. Pause/reduced motion freezes automatic choreography, not manual inspection. Existing finishes, upgrades and flight physics are preserved.
 
-The compact flight HUD splits airspeed/altitude/clearance left and plasma/pause right. Airspeed updates at 4 Hz in 5 km/h steps; clearance and reserve use gauges, with altitude sampled at 2 Hz in 5 m steps and exact clearance available when paused. Safety warnings stay immediate. Render-only hull vibration fades in above 85% of top speed without changing physics or aim. Off/Low/Standard effects and reduced motion control its intensity.
+The compact flight HUD places airspeed/altitude/clearance at lower left and plasma/radio at lower right; a small “Press ESC to pause” hint sits at upper left. Airspeed updates at 4 Hz in 5 km/h steps; clearance and reserve use gauges, with altitude sampled at 2 Hz in 5 m steps and exact clearance available when paused. The radio shows the current track and an on/off toggle. Each flight shuffles the track list once, crossfades over 4.2 seconds, then repeats that order. Shift boost suppresses engine/wing lights and plumes in favor of trails, with a short nitro start/loop/release cue. Terrain crashes add a low-poly burst and impact sound. Audio sources and licenses are listed in [music/ATTRIBUTION.md](music/ATTRIBUTION.md). Safety warnings stay immediate. Render-only hull vibration fades in above 85% of top speed without changing physics or aim. Off/Low/Standard effects and reduced motion control its intensity.
 
 The visual foundation and rules for future screens live in [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md). One shared stylesheet and reusable primitives serve pilot access, mission, hangar, HUD, pause, manual and results.
 
