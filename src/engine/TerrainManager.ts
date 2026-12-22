@@ -97,6 +97,108 @@ export class TerrainManager {
   }
 
   /**
+   * Carve a jagged, scorched impact crater into loaded terrain chunks around (worldX, worldZ)
+   * when the spacecraft slams into a ridge or valley floor. Visual-only (flight already ended).
+   */
+  public deformImpact(worldX: number, worldZ: number, radius = 28, depth = 12): number {
+    const { chunkSize } = CONFIG.terrain;
+    const minCx = Math.floor((worldX - radius + chunkSize / 2) / chunkSize);
+    const maxCx = Math.floor((worldX + radius + chunkSize / 2) / chunkSize);
+    const minCz = Math.floor((worldZ - radius + chunkSize / 2) / chunkSize);
+    const maxCz = Math.floor((worldZ + radius + chunkSize / 2) / chunkSize);
+
+    const charColor = new THREE.Color(0x161316);
+    const emberColor = new THREE.Color(0x6e2e18);
+    const vertColor = new THREE.Color();
+    const rockMat = new THREE.Matrix4();
+    const rockPos = new THREE.Vector3();
+    const rockQuat = new THREE.Quaternion();
+    const rockScale = new THREE.Vector3();
+    let deformedVertices = 0;
+
+    for (let cx = minCx; cx <= maxCx; cx++) {
+      for (let cz = minCz; cz <= maxCz; cz++) {
+        const group = this.chunks.get(`${cx},${cz}`);
+        if (!group) continue;
+        const originX = cx * chunkSize;
+        const originZ = cz * chunkSize;
+
+        for (const child of group.children) {
+          if (child instanceof THREE.InstancedMesh) {
+            let rockDirty = false;
+            for (let i = 0; i < child.count; i++) {
+              child.getMatrixAt(i, rockMat);
+              rockMat.decompose(rockPos, rockQuat, rockScale);
+              const dx = rockPos.x + originX - worldX;
+              const dz = rockPos.z + originZ - worldZ;
+              const dist = Math.hypot(dx, dz);
+              if (dist < radius) {
+                // Blast nearby rocks outward and sink them into the rubble so none float over the crater.
+                const push = (1 - dist / radius) * 9;
+                const inv = dist > 0.01 ? 1 / dist : 1;
+                rockPos.x += dx * inv * push;
+                rockPos.z += dz * inv * push;
+                rockPos.y -= depth * (1 - dist / radius) * 0.65;
+                rockScale.multiplyScalar(0.65);
+                rockMat.compose(rockPos, rockQuat, rockScale);
+                child.setMatrixAt(i, rockMat);
+                rockDirty = true;
+              }
+            }
+            if (rockDirty) child.instanceMatrix.needsUpdate = true;
+            continue;
+          }
+
+          if (!(child instanceof THREE.Mesh)) continue;
+          const geo = child.geometry;
+          const pos = geo.attributes.position as THREE.BufferAttribute | undefined;
+          const col = geo.attributes.color as THREE.BufferAttribute | undefined;
+          if (!pos || !col) continue;
+
+          let dirty = false;
+          for (let i = 0; i < pos.count; i++) {
+            const wx = pos.getX(i) + originX;
+            const wz = pos.getZ(i) + originZ;
+            const dist = Math.hypot(wx - worldX, wz - worldZ);
+            if (dist >= radius) continue;
+
+            const norm = dist / radius;
+            const jag = 0.82 + 0.36 * Math.abs(Math.sin(wx * 0.37 + wz * 0.51));
+            if (norm < 0.72) {
+              const bowl = 1 - (norm / 0.72) ** 2;
+              pos.setY(i, pos.getY(i) - depth * bowl * jag);
+            } else {
+              // Fractured upturned rubble rim around the crater perimeter
+              const rim = Math.sin(((norm - 0.72) / 0.28) * Math.PI);
+              pos.setY(i, pos.getY(i) + 2.0 * rim * jag);
+            }
+
+            // Scorch & char vertex colors inside the blast zone so the broken crater reads unmistakably.
+            vertColor.fromBufferAttribute(col, i);
+            if (norm < 0.62) {
+              const scorch = (1 - norm / 0.62) * 0.94;
+              vertColor.lerp(charColor, scorch);
+            } else {
+              const ember = (1 - (norm - 0.62) / 0.38) * 0.52;
+              vertColor.lerp(emberColor, ember);
+            }
+            col.setXYZ(i, vertColor.r, vertColor.g, vertColor.b);
+            dirty = true;
+            deformedVertices++;
+          }
+
+          if (dirty) {
+            pos.needsUpdate = true;
+            col.needsUpdate = true;
+            geo.computeVertexNormals();
+          }
+        }
+      }
+    }
+    return deformedVertices;
+  }
+
+  /**
    * Returns the terrain height at any world (x, z) coordinate.
    * This is the single source of truth — used for collision detection,
    * object placement, and camera floor clamping.
@@ -158,6 +260,17 @@ export class TerrainManager {
       h = (Math.floor(shelves) + THREE.MathUtils.smoothstep(shelves % 1, 0.2, 0.85)) * (form === 'ridge' ? 22 : 13);
     }
     if (this.world.kind === 'volcanic' && form === 'plain') h -= Math.pow(Math.max(0, 1 - n * 2), 2) * 25;
+    if (this.world.kind === 'canyon') {
+      // Stratified mesa steps with steep eroded canyon walls
+      const steps = n * 4;
+      if (form === 'hills') h = (Math.floor(steps) + THREE.MathUtils.smoothstep(steps % 1, 0.35, 0.65)) * 16;
+      if (form === 'ridge') h = Math.pow(n, 1.35) * 118 - (n < 0.28 ? (0.28 - n) * 45 : 0);
+    }
+    if (this.world.kind === 'tundra') {
+      // Rolling sub-arctic moors breaking into sharp granite crags
+      if (form === 'plain') h = n * 18 + Math.sin(x * 0.008 * f + z * 0.006 * f) * 2.5;
+      if (form === 'ridge') h = Math.pow(n, 1.75) * 132;
+    }
     return h * terrain.amplitude + CONFIG.terrain.baseHeight;
   }
 
@@ -313,17 +426,27 @@ export class TerrainManager {
     geo.setAttribute('color', new THREE.BufferAttribute(colorData, 3));
 
     const mesh = new THREE.Mesh(geo, this.terrainMaterial);
+    mesh.castShadow = true;
     mesh.receiveShadow = true;
     return mesh;
   }
 
   // ── Rock generation ──────────────────────────────────────────────────────
 
-  /** Scatter random rock clusters across the chunk. */
+  /** Scatter family-aware rock clusters across the chunk (spires on ice, monoliths on volcanic, mesas on canyon, etc.). */
   private scatterRocks(group: THREE.Group, cx: number, cz: number, chunkSize: number) {
     const { rocks } = CONFIG.terrain;
     const random = randomStream(this.seed ^ (cx * 73856093) ^ (cz * 19349663));
-    const count = 12 + Math.floor(random() * 16);
+    const kind = this.world.kind;
+    // Family-tuned rock silhouettes [widthScale, heightMin, heightRange, countBias]
+    const profile: [number, number, number, number] =
+      kind === 'ice'      ? [0.75, 1.35, 1.45, 0]  : // tall fractured glacial spires
+      kind === 'volcanic' ? [1.35, 0.90, 1.15, 4]  : // broad dark basalt monoliths
+      kind === 'canyon'   ? [1.45, 0.55, 0.65, 2]  : // flat-topped stratified sandstone slabs
+      kind === 'tundra'   ? [1.15, 0.50, 0.55, 3]  : // low glacial erratic boulders
+      kind === 'mineral'  ? [0.85, 1.10, 1.10, 1]  : // angular crystalline outcrops
+                            [1.10, 0.70, 0.95, 0];   // desert wind-eroded hoodoos
+    const count = Math.max(8, 12 + profile[3] + Math.floor(random() * 14));
     const instances = new THREE.InstancedMesh(this.rockGeometry, this.rockMaterial, count);
     const transform = this.rockTransform;
     const tint = this.rockTint;
@@ -331,12 +454,15 @@ export class TerrainManager {
       const x = (random() - 0.5) * chunkSize * rocks.clusterSpread;
       const z = (random() - 0.5) * chunkSize * rocks.clusterSpread;
       const size = rocks.minScale + random() * (rocks.maxScale - rocks.minScale);
-      transform.position.set(x, this.getHeight(x + cx * chunkSize, z + cz * chunkSize) + size * 0.3, z);
-      transform.scale.set(size, size * (0.6 + random()), size);
-      transform.rotation.set(random(), random() * Math.PI, random());
+      const sx = size * profile[0] * (0.85 + random() * 0.35);
+      const sy = size * (profile[1] + random() * profile[2]);
+      const sz = size * profile[0] * (0.85 + random() * 0.35);
+      transform.position.set(x, this.getHeight(x + cx * chunkSize, z + cz * chunkSize) + sy * 0.25, z);
+      transform.scale.set(sx, sy, sz);
+      transform.rotation.set(random() * 0.4, random() * Math.PI, random() * 0.4);
       transform.updateMatrix();
       instances.setMatrixAt(i, transform.matrix);
-      instances.setColorAt(i, tint.setScalar(0.7 + random() * 0.3));
+      instances.setColorAt(i, tint.setScalar(0.68 + random() * 0.34));
     }
     instances.castShadow = true;
     instances.receiveShadow = true;

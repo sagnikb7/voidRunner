@@ -19,6 +19,7 @@ export interface UserData {
   totalPoints: number;
   upgrades: Upgrades;
   crest?: PilotCrestData;
+  hangarVisited?: boolean;
 }
 
 export const CREST_ICONS: CrestIconId[] = ['scout', 'compass', 'orbit', 'zap', 'flame', 'mountain', 'radar', 'shield'];
@@ -148,6 +149,7 @@ export const PersistenceService = {
           totalPoints: typeof user.totalPoints === 'number' && Number.isFinite(user.totalPoints) ? Math.max(0, Math.floor(user.totalPoints)) : 0,
           upgrades: { fuelEfficiency: level(user.upgrades?.fuelEfficiency), maxHealth: level(user.upgrades?.maxHealth), skin: color(user.upgrades?.skin, '#dce4ec'), accentColor: color(user.upgrades?.accentColor, '#e07a3d') },
           crest: validCrest(user.crest, name),
+          hangarVisited: typeof user.hangarVisited === 'boolean' ? user.hangarVisited : true,
         };
       }
     } catch { return users; }
@@ -196,6 +198,7 @@ export const PersistenceService = {
         username,
         totalPoints: 0,
         crest: generatePilotCrest(username),
+        hangarVisited: false,
         upgrades: {
           fuelEfficiency: 0,
           maxHealth: 0,

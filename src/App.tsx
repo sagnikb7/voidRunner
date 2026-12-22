@@ -1,13 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Compass, Plane, BookOpen, ArrowUpRight, Shuffle, Route, Coins, Gauge, Mountain, Timer, Zap, FileText, RotateCcw } from 'lucide-react';
+import { Compass, Plane, BookOpen, ArrowUpRight, Shuffle, RotateCcw } from 'lucide-react';
 import { FlightRecord, TelemetrySample } from './engine/FlightRecord';
 import { FlightReportCharts, getOutcomeMeta } from './components/FlightReportCharts';
 import { FlightHUD, FlightRadio, FlightWarning } from './components/FlightHUD';
+import { FlightSandbox } from './components/FlightSandbox';
 import { FlightEffects, EffectsControl, EffectsLevel, effectsGain } from './components/FlightEffects';
 import { GameEngine, GameStats } from './engine/GameEngine';
 import { PersistenceService, UserData, generatePilotCrest } from './engine/PersistenceService';
 import { PilotCrest } from './components/PilotCrest';
 import { ShipPreview } from './components/ShipPreview';
+import { HeroPlanet } from './components/WorldPreview';
 import { Brand, Button, Controls, Metric, Modal, PreviewBoundary, WorldArt } from './components/Interface';
 import { MusicManager, RADIO_TRACKS } from './engine/MusicManager';
 import type { RadioTrack } from './engine/MusicManager';
@@ -16,14 +18,14 @@ import { createWorld, discoverWorld, parseWorldCode } from './engine/WorldProfil
 
 const LIVERIES = [
   { name: 'Ceramic',   skin: '#dce4ec', accentColor: '#e07a3d' },
-  { name: 'Basalt',    skin: '#2f3842', accentColor: '#8cd3c7' },
-  { name: 'Valkyrie',  skin: '#2a3d56', accentColor: '#d9483b' },
-  { name: 'Fieldwork', skin: '#576f5c', accentColor: '#e2be76' },
-  { name: 'Oxide',     skin: '#a14f3b', accentColor: '#e8e0cf' },
-  { name: 'Solaris',   skin: '#3d4550', accentColor: '#e6b43c' },
+  { name: 'Alabaster', skin: '#e8e4da', accentColor: '#c84238' },
+  { name: 'Glacier',   skin: '#d6e3ec', accentColor: '#2c7cc4' },
+  { name: 'Titanium',  skin: '#cfd6dc', accentColor: '#d9a12b' },
+  { name: 'Nimbus',    skin: '#dde6e4', accentColor: '#24947f' },
+  { name: 'Quartz',    skin: '#e2e5ea', accentColor: '#3a5683' },
 ];
-const INITIAL: GameStats = { health: 100, maxHealth: 100, fuel: 100, maxFuel: 100, points: 0, speed: 0, alt: 0, dist: 0, warning: '', isCrashing: false, statusMessage: '', clearance: 0, boosting: false, tower: null };
-type Screen = 'mission' | 'hangar' | 'playing' | 'result' | 'onboarding';
+const INITIAL: GameStats = { health: 100, maxHealth: 100, fuel: 100, maxFuel: 100, points: 0, speed: 0, alt: 0, dist: 0, warning: '', isCrashing: false, statusMessage: '', clearance: 0, boosting: false, heading: 0, entryProgress: 0, tower: null };
+type Screen = 'mission' | 'hangar' | 'playing' | 'result' | 'onboarding' | 'sandbox';
 const number = (n: number) => Math.floor(n).toLocaleString();
 
 export default function App() {
@@ -91,7 +93,11 @@ export default function App() {
       game = new GameEngine(flightContainer, user.upgrades, world);
       engine.current = game;
       game.setEffectsIntensity(effectsGain(effectsRef.current));
-      music.start(musicEnabledRef.current);
+      game.onEntryComplete = () => {
+        if (disposed) return;
+        // Slow 3.2s crossfade-in once cloud-break finishes and pilot takes control.
+        music.start(musicEnabledRef.current, 3200);
+      };
       game.onAim = (x, y, visible) => {
         if (!reticle.current) return;
         Object.assign(reticle.current.style, { left: x + '%', top: y + '%', visibility: visible ? 'visible' : 'hidden' });
@@ -132,6 +138,7 @@ export default function App() {
   const logout = () => { PersistenceService.logout(); setUser(null); setCallsign(''); setScreen('mission'); setNotice(''); };
 
   if (!user) return <div className="login-layout">
+    <HeroPlanet />
     <section className="login-story">
       <Brand />
       <div className="login-ship" aria-hidden="true">
@@ -192,8 +199,16 @@ export default function App() {
   </div>;
 
   const level = user.upgrades.fuelEfficiency;
+  const maxLevel = CONFIG.upgrades.costs.length - 1;
   const cost = CONFIG.upgrades.costs[level + 1];
-  const saving = (n: number) => Math.round(n * CONFIG.fuel.upgradeEfficiency * 100);
+  const efficiency = (n: number) => CONFIG.upgrades.efficiencyByLevel[Math.max(0, Math.min(maxLevel, n))] ?? 0;
+  const saving = (n: number) => Math.round(efficiency(n) * 100);
+  const endurance = (n: number) => {
+    const rate = CONFIG.fuel.drainRate * 60 * (1 - efficiency(n));
+    const cruiseSec = Math.round(CONFIG.fuel.max / rate);
+    const nosSec = (CONFIG.fuel.max / (rate * CONFIG.fuel.boostDrainMultiplier)).toFixed(1);
+    return `${cruiseSec} s cruise · ${nosSec} s NOS`;
+  };
   const activeLivery = LIVERIES.find(p => p.skin === user.upgrades.skin && p.accentColor === user.upgrades.accentColor)?.name ?? 'Custom';
   const activeCrest = user.crest ?? generatePilotCrest(user.username);
   return <>
@@ -210,14 +225,15 @@ export default function App() {
           weave between plasma towers to hold your reserve, and bank credits to tune drive efficiency.
         </p>
         <div className="onboarding-actions">
-          <Button variant="primary" onClick={() => setScreen('mission')}>Enter flight deck <span aria-hidden="true">↗</span></Button>
+          <Button variant="primary" onClick={() => setScreen('sandbox')}>Flight orientation <span aria-hidden="true">↗</span></Button>
+          <Button variant="quiet" onClick={() => setScreen('mission')}>Skip to flight deck</Button>
         </div>
       </div>
-    </main> : screen === 'playing' ? <main className="flight" data-boosting={stats.boosting && !stats.isCrashing} data-crashing={stats.isCrashing}>
+    </main> : screen === 'sandbox' ? <FlightSandbox upgrades={user.upgrades} onExit={() => setScreen('mission')} /> : screen === 'playing' ? <main className="flight" data-boosting={stats.boosting && !stats.isCrashing} data-crashing={stats.isCrashing}>
       <div className="flight-canvas" ref={container} />
       <div className="flight-vignette" />
       <FlightEffects stats={stats} level={effects} />
-      <div ref={reticle} className="flight-reticle" aria-hidden="true">
+      <div ref={reticle} className="flight-reticle" data-booted={stats.entryProgress >= 0.78} aria-hidden="true">
         <i />
         <b />
       </div>
@@ -241,7 +257,19 @@ export default function App() {
         <Brand />
         <nav aria-label="Primary">
           <Button variant="quiet" aria-current={screen === 'mission' ? 'page' : undefined} onClick={() => { setScreen('mission'); setNotice(''); }}><Compass aria-hidden="true" />Mission</Button>
-          <Button variant="quiet" aria-current={screen === 'hangar' ? 'page' : undefined} onClick={() => { setScreen('hangar'); setNotice(''); }}><Plane aria-hidden="true" />Hangar</Button>
+          <Button
+            variant="quiet"
+            className={user.hangarVisited === false && screen !== 'hangar' ? 'nav-discover' : undefined}
+            aria-current={screen === 'hangar' ? 'page' : undefined}
+            onClick={() => {
+              if (user.hangarVisited === false) save({ ...user, hangarVisited: true });
+              setScreen('hangar');
+              setNotice('');
+            }}
+          >
+            <Plane aria-hidden="true" />Hangar
+            {user.hangarVisited === false && screen !== 'hangar' && <span className="nav-discover__dot" aria-hidden="true" />}
+          </Button>
         </nav>
         <div className="pilot">
           <PilotCrest crest={activeCrest} size={34} />
@@ -314,9 +342,17 @@ export default function App() {
               </div>
               <h2>Drive efficiency</h2>
               <p className="muted">Lower plasma draw. Flight handling unchanged.</p>
-              <div className="upgrade-levels" aria-label={'Level ' + level + ' of 5'}>{[1, 2, 3, 4, 5].map(n => <span key={n} className={n <= level ? 'filled' : ''} />)}</div>
+              <div className="upgrade-levels" aria-label={'Level ' + level + ' of ' + maxLevel}>{[1, 2, 3, 4, 5].map(n => <span key={n} className={n <= level ? 'filled' : ''} />)}</div>
               <div className="upgrade-comparison">
-                <Metric label="Current reduction" value={saving(level)} unit="%" />{level < 5 && <Metric label="Next reduction" value={saving(level + 1)} unit="%" />}</div>
+                <div className="upgrade-tier">
+                  <Metric label="Current reduction" value={saving(level)} unit="%" />
+                  <span className="upgrade-endurance">{endurance(level)}</span>
+                </div>
+                {level < maxLevel && <div className="upgrade-tier">
+                  <Metric label="Next tier" value={saving(level + 1)} unit="%" />
+                  <span className="upgrade-endurance">{endurance(level + 1)}</span>
+                </div>}
+              </div>
               <Button variant="primary" className="full-width" disabled={level === 5 || !CONFIG.fuel.enabled || user.totalPoints < cost} onClick={() => { if (level >= 5 || user.totalPoints < cost) return; save({ ...user, totalPoints: user.totalPoints - cost, upgrades: { ...user.upgrades, fuelEfficiency: level + 1 } }); setNotice('Drive efficiency upgraded to level ' + (level + 1) + '.'); }}>{level === 5 ? 'Fully upgraded' : 'Upgrade · ' + number(cost) + ' cr'}</Button>
               <p className="fineprint">{!CONFIG.fuel.enabled ? 'Plasma is disabled for this build.' : level === 5 ? 'Maximum drive efficiency installed.' : user.totalPoints < cost ? number(cost - user.totalPoints) + ' more credits required.' : 'Balance after upgrade: ' + number(user.totalPoints - cost) + ' credits.'}</p>
             </section>
@@ -329,34 +365,43 @@ export default function App() {
         </div>}
         {screen === 'result' && (() => {
           const outcome = getOutcomeMeta(reason);
-          const OutcomeIcon = outcome.Icon;
+          const avgSpeed = telemetry.length > 0
+            ? Math.round(telemetry.reduce((sum, sample) => sum + sample.speed, 0) / telemetry.length)
+            : Math.round(record.peakSpeed);
+          const duration = `${Math.floor(record.seconds / 60)}:${String(Math.floor(record.seconds % 60)).padStart(2, '0')}`;
           return <section className="panel report">
           <div className="report-visual">
             <WorldArt world={world} />
             <div className="panel-body">
               <h2>{world.name}</h2>
-              <p className="mono muted">{world.code}</p>
+              <p className="mono muted">{world.code} · {world.conditions.timeOfDay}</p>
             </div>
           </div>
           <div className="report-content">
-            <div className="report-kicker"><FileText size={15} aria-hidden="true" /><span>Flight debrief</span></div>
-            <div className="report-outcome" data-tone={outcome.tone}>
-              <span className="report-outcome__icon" aria-hidden="true"><OutcomeIcon size={20} /></span>
-              <div>
-                <span className="report-outcome__label">{outcome.label}</span>
-                <h2>{outcome.title}</h2>
-              </div>
+            <header className="report-outcome" data-tone={outcome.tone}>
+              <span className="report-outcome__label">{outcome.label}</span>
+              <h2>{outcome.title}</h2>
+            </header>
+            <div className="report-summary">
+              <div className="report-hero"><Metric label="Distance flown" value={(record.distance / 1000).toFixed(2)} unit="km" /></div>
+              <div className="report-hero report-hero--reward"><Metric label="Credits banked" value={'+' + number(earned)} /></div>
             </div>
-            <FlightReportCharts samples={telemetry} peakSpeed={record.peakSpeed} highestAltitude={record.highestAltitude} />
-            <div className="report-metrics">
-              <div className="report-stat"><Route aria-hidden="true" /><Metric label="Distance covered" value={(record.distance / 1000).toFixed(2)} unit="km" /></div>
-              <div className="report-stat report-stat--reward"><Coins aria-hidden="true" /><Metric label="Credits banked" value={'+' + number(earned)} /></div>
-              <div className="report-stat"><Gauge aria-hidden="true" /><Metric label="Peak airspeed" value={number(record.peakSpeed)} unit="km/h" /></div>
-              <div className="report-stat"><Mountain aria-hidden="true" /><Metric label="Highest altitude" value={number(record.highestAltitude)} unit="m" /></div>
-              <div className="report-stat"><Timer aria-hidden="true" /><Metric label="Flight time" value={`${Math.floor(record.seconds / 60)}:${String(Math.floor(record.seconds % 60)).padStart(2, '0')}`} /></div>
-              {CONFIG.fuel.enabled && <div className="report-stat"><Zap aria-hidden="true" /><Metric label="Plasma pickups" value={number(record.recharges)} /></div>}
+            <FlightReportCharts
+              samples={telemetry}
+              peakSpeed={record.peakSpeed}
+              highestAltitude={record.highestAltitude}
+              durationSeconds={record.seconds}
+            />
+            <div className="report-meta">
+              <Metric label="Flight time" value={duration} />
+              <Metric label="Average speed" value={number(avgSpeed)} unit="km/h" />
+              {CONFIG.fuel.enabled && <Metric label="Plasma pickups" value={number(record.recharges)} />}
+              {telemetry.length === 0 && <>
+                <Metric label="Peak airspeed" value={number(record.peakSpeed)} unit="km/h" />
+                <Metric label="Highest altitude" value={number(record.highestAltitude)} unit="m" />
+              </>}
             </div>
-            <div className="dialog-actions">
+            <div className="report-actions">
               <Button variant="primary" onClick={launch}><RotateCcw aria-hidden="true" />Fly this world again</Button>
               <Button onClick={() => { nextWorld(); setScreen('mission'); }}><Compass aria-hidden="true" />Explore a new world</Button>
             </div>
@@ -370,7 +415,10 @@ export default function App() {
       <Controls />
       <EffectsControl value={effects} onChange={setEffects} />
       <p className="fineprint">Maintain ground clearance and stay below {CONFIG.altitude.warningThreshold} m altitude. Above {CONFIG.altitude.criticalThreshold} m, you have {CONFIG.altitude.criticalTimeout} seconds to descend. Terrain contact ends the flight.{CONFIG.fuel.enabled && ' Fly through plasma tower beams to replenish fuel and earn credits. Low, centered passes collect more plasma.'} The flight marker shows your heading; weapons are not installed.</p>
-      <Button variant="primary" onClick={() => setManual(false)}>Understood</Button>
+      <div className="dialog-actions">
+        <Button variant="primary" onClick={() => setManual(false)}>Understood</Button>
+        <Button onClick={() => { setManual(false); setScreen('sandbox'); }}>Flight orientation sandbox</Button>
+      </div>
     </Modal>}
   </>;
 }

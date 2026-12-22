@@ -10,6 +10,7 @@ export class ShipController {
   private shipModel: ShipModel;
   private keys: Record<string, boolean> = {};
   private boostSound = new BoostSound();
+  private inputLocked = false;
 
   // Motion tracking for effects
   private lastSpeed: number = CONFIG.speed.cruise;
@@ -39,6 +40,7 @@ export class ShipController {
   // Bound listener references — kept so they can be removed in dispose()
   private onKeyDown = (e: KeyboardEvent) => {
     if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
+    if (this.inputLocked) return;
     const key = e.key.toLowerCase();
     if (key === 'shift' && !e.repeat && !this.keys.shift) this.boostSound.start();
     this.keys[key] = true;
@@ -48,6 +50,10 @@ export class ShipController {
     if (key === 'shift' && this.keys.shift) this.boostSound.stop();
     this.keys[key] = false;
   };
+  public setInputLocked(locked: boolean) {
+    this.inputLocked = locked;
+    if (locked) this.resetInputs();
+  }
   public resetInputs = () => {
     if (this.keys.shift) this.boostSound.stop();
     this.keys = {};
@@ -130,8 +136,8 @@ export class ShipController {
     const yawTorque = shipControls.yawTorque * speedFactor;
     const bankingYawInfluence = shipControls.bankingYaw * speedFactor;
 
-    // Natural nose dip
-    const noseDipTorque = shipControls.noseDip * speedFactor;
+    // Natural nose dip (suppressed during locked orbital-drop glide so ship stays level)
+    const noseDipTorque = this.inputLocked ? 0 : shipControls.noseDip * speedFactor;
 
     // Apply control inputs as torque → accelerate angular velocities
     this.angularVelocity.pitch += (pIn * pitchTorque + noseDipTorque) * dtScale;
@@ -157,23 +163,26 @@ export class ShipController {
     forward.set(0, 0, 1).applyQuaternion(this.group.quaternion);
     this.group.position.add(forward.multiplyScalar(this.currentSpeed * shipControls.forwardScale * dtScale));
 
-    // Reduced gravity for better flight feel
-    this.group.position.y -= gravity * shipControls.gravityScale * dtScale;
+    // Reduced gravity for better flight feel (held level during locked cloud-break glide)
+    if (!this.inputLocked) {
+      this.group.position.y -= gravity * shipControls.gravityScale * dtScale;
+    }
 
-    // Track motion changes for visual effects
+    // Track motion changes for visual effects (only positive acceleration adds surge — never braking!)
     const speedDelta = this.currentSpeed - this.lastSpeed;
     const pitchDelta = Math.abs(pIn - this.lastPitch);
     this.lastSpeed = this.currentSpeed;
     this.lastPitch = pIn;
 
-    // Calculate motion intensity (0-1) based on speed changes and pitch maneuvers
-    const speedChangeIntensity = Math.abs(speedDelta) / CONFIG.motion.speedChangeDivisor;
-    const pitchIntensity = pitchDelta * CONFIG.motion.pitchMultiplier;
+    // Speed-driven motion intensity (0..1): calm at stall/brake, gentle airflow at cruise, intense under NOS.
+    const speedNorm = THREE.MathUtils.clamp((this.currentSpeed - speed.min) / (speed.max - speed.min), 0, 1);
+    const accelIntensity = Math.max(0, speedDelta) / CONFIG.motion.speedChangeDivisor;
+    const pitchIntensity = pitchDelta * CONFIG.motion.pitchMultiplier * speedNorm;
     const highSpeedFactor = THREE.MathUtils.clamp((this.currentSpeed - speed.cruise) / (speed.max - speed.cruise), 0, 1);
+    this.boostSound.update(highSpeedFactor);
 
-    // Combine factors - rapid maneuvers at high speed = max intensity
     this.motionIntensity = THREE.MathUtils.clamp(
-      speedChangeIntensity + pitchIntensity + (highSpeedFactor * CONFIG.motion.highSpeedContribution),
+      (speedNorm * 0.28) + (highSpeedFactor * 0.62) + accelIntensity + pitchIntensity,
       0,
       1
     );

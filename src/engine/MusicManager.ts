@@ -1,28 +1,55 @@
-import apexTrajectory from '../../music/radio/Apex_Trajectory.mp3';
-import gravityCurve from '../../music/radio/Gravity_Curve.mp3';
-import canyonGlide from '../../music/radio/Canyon_Glide.mp3';
-import velocityAtKeplerPrime from '../../music/radio/Velocity_at_Kepler_Prime.mp3';
+import { CONFIG } from './constants';
 
-export type RadioTrack = { title: string; src: string };
+export type RadioPlaylistId = 'space' | 'synthwave';
+export type RadioTrack = { title: string; load: () => Promise<string> };
 
-export const RADIO_TRACKS: RadioTrack[] = [
-  { title: 'Apex Trajectory', src: apexTrajectory },
-  { title: 'Gravity Curve', src: gravityCurve },
-  { title: 'Canyon Glide', src: canyonGlide },
-  { title: 'Velocity at Kepler Prime', src: velocityAtKeplerPrime },
-];
+const lazyAsset = (importer: () => Promise<{ default: string }>) => {
+  let cached: Promise<string> | null = null;
+  return () => {
+    if (!cached) cached = importer().then(mod => mod.default);
+    return cached;
+  };
+};
+
+export const RADIO_PLAYLISTS: Record<RadioPlaylistId, RadioTrack[]> = {
+  space: [
+    { title: 'Deep Orbit', load: lazyAsset(() => import('../../music/radio/space/Deep_Orbit.mp3')) },
+    { title: 'Void Signal', load: lazyAsset(() => import('../../music/radio/space/Void_Signal.mp3')) },
+    { title: 'Event Horizon', load: lazyAsset(() => import('../../music/radio/space/Event_Horizon.mp3')) },
+  ],
+  synthwave: [
+    { title: 'Apex Trajectory', load: lazyAsset(() => import('../../music/radio/Apex_Trajectory.mp3')) },
+    { title: 'Gravity Curve', load: lazyAsset(() => import('../../music/radio/Gravity_Curve.mp3')) },
+    { title: 'Canyon Glide', load: lazyAsset(() => import('../../music/radio/Canyon_Glide.mp3')) },
+    { title: 'Velocity at Kepler Prime', load: lazyAsset(() => import('../../music/radio/Velocity_at_Kepler_Prime.mp3')) },
+  ],
+};
+
+export function getRadioTracks(playlist: RadioPlaylistId = CONFIG.radio.playlist): RadioTrack[] {
+  return RADIO_PLAYLISTS[playlist] ?? RADIO_PLAYLISTS.space;
+}
+
+export const RADIO_TRACKS: RadioTrack[] = getRadioTracks();
 
 const CROSSFADE_MS = 4200;
 const FADE_IN_MS = 1400;
 const TARGET_VOLUME = 0.26;
-const PRELOAD_AHEAD_SECONDS = 12;
+const PRELOAD_AHEAD_SECONDS = 16;
 const POLL_MS = 250;
 
-/** Two streaming decks support any playlist length without decoding every track up front. */
+/**
+ * Two streaming decks with true lazy loading:
+ * - Only the active playlist's tracks are ever imported or fetched.
+ * - At flight start, only Track 0 is resolved & loaded (and zero bytes if muted).
+ * - The next track is lazily preloaded shortly before track end for a smooth 4.2 s crossfade.
+ * - Finished tracks are released from the inactive deck once fade-out completes.
+ */
 export class MusicManager {
   private readonly decks: [HTMLAudioElement, HTMLAudioElement] = [new Audio(), new Audio()];
   private readonly fadeIntervals: [ReturnType<typeof setInterval> | null, ReturnType<typeof setInterval> | null] = [null, null];
   private readonly deckPositions: [number | null, number | null] = [null, null];
+  private readonly deckLoading: [boolean, boolean] = [false, false];
+  private readonly deckTokens: [number, number] = [0, 0];
   private readonly endedHandlers: [() => void, () => void];
   private order: number[] = [];
   private position = 0;
@@ -40,20 +67,20 @@ export class MusicManager {
   };
 
   constructor(
-    private readonly tracks: RadioTrack[] = RADIO_TRACKS,
+    private readonly tracks: RadioTrack[] = getRadioTracks(),
     private readonly onTrackChange: (track: RadioTrack) => void = () => {},
   ) {
     this.endedHandlers = [() => this.onEnded(0), () => this.onEnded(1)];
     for (let i = 0; i < this.decks.length; i++) {
       const deck = this.decks[i];
-      deck.preload = 'metadata';
+      deck.preload = 'none';
       deck.volume = 0;
       deck.addEventListener('ended', this.endedHandlers[i]);
     }
   }
 
   /** Pick one random order for this flight; preserve it for every later playlist repeat. */
-  start(enabled = true) {
+  start(enabled = true, fadeInMs = FADE_IN_MS) {
     if (this.started || !this.tracks.length) return;
     this.started = true;
     this.stopped = false;
@@ -66,10 +93,14 @@ export class MusicManager {
 
     this.position = 0;
     this.activeDeck = 0;
-    this.prepareTrack(0, 0, 'auto');
     this.onTrackChange(this.tracks[this.order[0]]);
-    this.prepareNext();
-    if (this.enabled) this.playDeck(this.activeDeck, FADE_IN_MS);
+    if (this.enabled) {
+      void this.prepareTrack(0, 0).then(ready => {
+        if (ready && !this.stopped && this.enabled && this.activeDeck === 0) {
+          this.playDeck(0, fadeInMs);
+        }
+      });
+    }
     this.pollInterval = setInterval(() => this.tick(), POLL_MS);
   }
 
@@ -87,7 +118,19 @@ export class MusicManager {
       this.crossfading = false;
       return;
     }
-    if (this.started) this.playDeck(this.activeDeck, FADE_IN_MS);
+    if (!this.started) return;
+    const deck = this.decks[this.activeDeck];
+    if (this.deckPositions[this.activeDeck] === this.position && deck.src) {
+      this.playDeck(this.activeDeck, FADE_IN_MS);
+      return;
+    }
+    const targetDeck = this.activeDeck;
+    const targetPos = this.position;
+    void this.prepareTrack(targetDeck, targetPos).then(ready => {
+      if (ready && !this.stopped && this.enabled && this.activeDeck === targetDeck) {
+        this.playDeck(targetDeck, FADE_IN_MS);
+      }
+    });
   }
 
   /** Release timers, listeners, and both media streams when the flight ends. */
@@ -99,6 +142,9 @@ export class MusicManager {
     document.removeEventListener('pointerdown', this.resume);
     this.clearFades();
     for (let i = 0; i < this.decks.length; i++) {
+      this.deckTokens[i]++;
+      this.deckLoading[i] = false;
+      this.deckPositions[i] = null;
       const deck = this.decks[i];
       deck.removeEventListener('ended', this.endedHandlers[i]);
       deck.pause();
@@ -112,17 +158,13 @@ export class MusicManager {
     const lead = this.decks[this.activeDeck];
     if (!Number.isFinite(lead.duration) || lead.duration <= 0) return;
     const remaining = lead.duration - lead.currentTime;
-    if (remaining <= PRELOAD_AHEAD_SECONDS) {
-      const incoming = 1 - this.activeDeck;
-      if (this.deckPositions[incoming] !== this.nextPosition()) this.prepareTrack(incoming, this.nextPosition(), 'auto');
-      else if (this.decks[incoming].preload !== 'auto') {
-        this.decks[incoming].preload = 'auto';
-        this.decks[incoming].load();
-      }
+    const incoming = 1 - this.activeDeck;
+    const nextPos = this.nextPosition();
+    if (remaining <= PRELOAD_AHEAD_SECONDS && this.deckPositions[incoming] !== nextPos && !this.deckLoading[incoming]) {
+      void this.prepareTrack(incoming, nextPos);
     }
     if (remaining <= CROSSFADE_MS / 1000 + 0.1) {
-      const incoming = 1 - this.activeDeck;
-      if (this.deckPositions[incoming] === this.nextPosition() && this.decks[incoming].readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+      if (this.deckPositions[incoming] === nextPos && this.decks[incoming].readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
         this.transition(true);
       }
     }
@@ -137,54 +179,72 @@ export class MusicManager {
     const outgoingIndex = this.activeDeck;
     const incomingIndex = 1 - outgoingIndex;
     const nextPosition = this.nextPosition();
-    if (this.deckPositions[incomingIndex] !== nextPosition) this.prepareTrack(incomingIndex, nextPosition, 'auto');
-
     const outgoing = this.decks[outgoingIndex];
     const incoming = this.decks[incomingIndex];
+
     this.position = nextPosition;
     this.activeDeck = incomingIndex;
     this.crossfading = crossfade;
     this.onTrackChange(this.tracks[this.order[this.position]]);
-    incoming.currentTime = 0;
-    incoming.volume = 0;
 
     if (!crossfade) {
-      outgoing.pause();
-      outgoing.volume = 0;
-    } else {
-      this.rampVolume(outgoingIndex, 0, CROSSFADE_MS, () => {
-        outgoing.pause();
-        outgoing.currentTime = 0;
-        this.crossfading = false;
-        this.prepareNext();
+      this.releaseDeck(outgoingIndex);
+      void this.prepareTrack(incomingIndex, nextPosition).then(ready => {
+        if (!ready || this.stopped || !this.enabled || this.activeDeck !== incomingIndex) return;
+        incoming.currentTime = 0;
+        incoming.volume = 0;
+        this.playDeck(incomingIndex, FADE_IN_MS);
       });
+      return;
     }
+
+    incoming.currentTime = 0;
+    incoming.volume = 0;
+    this.rampVolume(outgoingIndex, 0, CROSSFADE_MS, () => {
+      this.releaseDeck(outgoingIndex);
+      this.crossfading = false;
+    });
 
     incoming.play().then(() => {
       if (this.stopped || !this.enabled) return;
-      this.rampVolume(incomingIndex, TARGET_VOLUME, crossfade ? CROSSFADE_MS : FADE_IN_MS);
-      if (!crossfade) this.prepareNext();
+      this.rampVolume(incomingIndex, TARGET_VOLUME, CROSSFADE_MS);
     }).catch(() => this.listenForGesture());
   }
 
   private nextPosition() { return (this.position + 1) % this.order.length; }
 
-  private prepareNext() {
-    if (!this.order.length) return;
-    this.prepareTrack(1 - this.activeDeck, this.nextPosition());
-  }
-
-  private prepareTrack(deckIndex: number, playlistPosition: number, preload: 'metadata' | 'auto' = 'metadata') {
+  private releaseDeck(deckIndex: number) {
+    this.deckTokens[deckIndex]++;
+    this.deckLoading[deckIndex] = false;
+    this.deckPositions[deckIndex] = null;
     const deck = this.decks[deckIndex];
-    const track = this.tracks[this.order[playlistPosition % this.order.length]];
-    if (this.deckPositions[deckIndex] === playlistPosition && deck.src) return;
     deck.pause();
     deck.volume = 0;
-    deck.preload = preload;
-    deck.src = track.src;
-    deck.currentTime = 0;
-    this.deckPositions[deckIndex] = playlistPosition;
+    deck.removeAttribute('src');
     deck.load();
+  }
+
+  private async prepareTrack(deckIndex: number, playlistPosition: number): Promise<boolean> {
+    const deck = this.decks[deckIndex];
+    const track = this.tracks[this.order[playlistPosition % this.order.length]];
+    if (this.deckPositions[deckIndex] === playlistPosition && deck.src) return true;
+
+    const token = ++this.deckTokens[deckIndex];
+    this.deckLoading[deckIndex] = true;
+    try {
+      const src = await track.load();
+      if (this.stopped || this.deckTokens[deckIndex] !== token) return false;
+      deck.pause();
+      deck.volume = 0;
+      deck.preload = 'auto';
+      deck.src = src;
+      deck.currentTime = 0;
+      this.deckPositions[deckIndex] = playlistPosition;
+      deck.load();
+      return true;
+    } finally {
+      if (this.deckTokens[deckIndex] === token) this.deckLoading[deckIndex] = false;
+    }
   }
 
   private playDeck(index: number, fadeMs: number) {

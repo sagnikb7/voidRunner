@@ -89,6 +89,44 @@ This pass also received isolated Chrome UI checks and screenshots at desktop and
 
 See [GAMEMECHANICS.md](GAMEMECHANICS.md) for current algorithms, [FRONTIER.md](FRONTIER.md) for caveats, [TODO.md](TODO.md) for release checks and proposed combat work, and [CLAUDE.md](CLAUDE.md) for contributor guidance. Isolated browser checks are not part of `npm test`.
 
+## Performance benchmark
+
+Baseline live-flight and CPU terrain measurements captured on **2026-12-22** at commit **`d9a2ce3`** (`+ working tree`).
+
+### Test environment & engine parameters
+
+| Parameter | Value |
+| --- | --- |
+| Commit | `d9a2ce3` (`+ working tree`) |
+| Machine | Apple M1 Pro · 16 GB RAM · macOS 27.3 |
+| Browser / GPU | HeadlessChrome 159 · `ANGLE Metal Renderer: Apple M1 Pro` (60 Hz vsync) |
+| Viewport / Backbuffer | `1280 × 800` @ DPR `2` → `1920 × 1200` (`camera.pixelRatioCap: 1.5`) |
+| World seed | `00000005` (`Aster 81` · Mineral · Golden hour / High cloud) |
+| Terrain streaming | `renderDist: 4` (`9 × 9` = `81` chunks, `200 × 200` units, `16 × 16` segs = `41,472` surface tris, `chunksPerFrame: 2`) |
+| Rendering pipeline | Three.js `ACESFilmicToneMapping`, `PCFSoftShadowMap` (`2048 × 2048`), PMREM Sky IBL, half-res `UnrealBloomPass` (`threshold: 0.8`), `1/120 s` fixed-step `SimulationClock` |
+| Audio | Procedural Web Audio (`BoostSound`, `RechargeSound`) + lazy-loaded Flight Radio (`space` set, `96 kbps` CBR MP3) |
+
+### In-flight frame timing (live WebGL)
+
+| Phase | Frames | Avg FPS | 1% Low FPS | Min / Max FPS | Frame Time p50 / p95 / p99 |
+| --- | ---: | ---: | ---: | --- | --- |
+| Steady cruise (5 s, `292 → 434 km/h`) | 300 | **60.0** | **59.5** | `59.5 / 60.6` | `16.7 / 16.8 / 16.8 ms` |
+| Active NOS boost (3 s, `496 km/h`, plumes + bloom + SFX) | 180 | **60.0** | **59.5** | `59.5 / 60.6` | `16.7 / 16.8 / 16.8 ms` |
+
+- **In-flight JS heap**: `46.9 MB` used / `70.2 MB` total (`performance.memory`).
+- **Note**: Cold shader compilation on the very first launch frame can briefly spike before settling to steady-state 60 Hz vsync.
+
+### CPU terrain & build footprint
+
+| Metric | Measured |
+| --- | --- |
+| Startup 9-chunk (`3 × 3`) terrain build | `19.44 ms` |
+| Full 81-chunk (`9 × 9`) terrain build | `103.09 ms` (`1.27 ms / chunk`) |
+| Exact triangle height queries (`TerrainManager.getHeight`) | `183,251 queries/s` (`5.46 µs / query`) |
+| Production JS bundle (`dist/assets/index-*.js`) | `834.0 kB` (`233.9 kB` gzip) |
+| Production CSS (`dist/assets/index-*.css`) | `46.6 kB` (`10.5 kB` gzip) |
+| Active Flight Radio (`music/radio/space/*.mp3`, lazy-loaded) | `5.7 MB` total (`~1.8–2.0 MB` per track; `0 B` when muted) |
+
 ## License
 
 MIT

@@ -29,7 +29,7 @@ The mission/report globe is an illustrative preview using the selected profile's
 
 ### Chunk streaming
 
-The plane is divided into 200-unit chunks with 16 × 16 subdivisions: 289 vertices and 512 surface triangles per chunk. A render distance of 3 targets a 7 × 7 neighborhood (49 chunks; 25,088 surface triangles, excluding rocks/sky/ship). Startup builds nine nearest chunks; subsequent updates build at most `chunksPerFrame` (2). Distant chunks are unloaded. Construction happens on the main thread.
+The plane is divided into 200-unit chunks with 16 × 16 subdivisions: 289 vertices and 512 surface triangles per chunk. A render distance of 4 targets a 9 × 9 neighborhood (81 chunks; 41,472 surface triangles, excluding rocks/sky/ship, spanning ~1.8 km). Startup builds nine nearest chunks; subsequent updates build at most `chunksPerFrame` (2). Distant chunks are unloaded. Construction happens on the main thread.
 
 Chunks are centered on integer multiples of chunk size. Their scene groups add `terrain.groupYOffset` (-50) to the sampled height. Height and crater caches are bounded independently of rendered chunk residency.
 
@@ -98,7 +98,7 @@ Bank-induced yaw comes from the world-space right vector, so a held bank continu
 
 Diving adds speed; climbing removes speed; level drag tends toward cruise. Boost adds throttle in all three cases. `legacyPitchBoost` is false by default; enabling it additionally couples pitch-up input to thrust.
 
-Internal speed is bounded by 40–250 with cruise 100. High-speed torque authority reduces by up to 30% (`agilityReduction: 0.3`). Movement is `forward × speed × forwardScale × dtScale`, plus gravity displacement. HUD speed is `speed × 3.6`; that inherited scale is not physically calibrated to world travel.
+Internal speed is bounded by 40–250 with cruise 100. High-speed torque authority reduces by up to 30% (`agilityReduction: 0.3`). Movement is `forward × speed × forwardScale × dtScale` (`forwardScale: 0.0135`), plus gravity displacement. HUD speed, flight-record telemetry, and debrief average speed all use the exact physical calibration `speed × forwardScale × 60 × 3.6` (~292 km/h cruise, ~117 km/h airbrake, ~729 km/h terminal NOS/dive) so distance ÷ time matches displayed km/h 1:1.
 
 Pausing or losing window focus clears held inputs and the substep accumulator. A background stall does not fast-forward the entire missing interval.
 
@@ -117,7 +117,7 @@ Altitude is `ship.y - terrain.groupYOffset`; ground clearance subtracts actual s
 
 Descending below 200 resets the critical timer. At critical altitude its warning takes precedence over the pull-up warning. Fuel disablement does not disable terrain collision or the altitude-loss timer; the high-altitude warning still mentions plasma even when that module is disabled.
 
-Hull health is initialized and emitted in stats but not reduced by gameplay. Collision is terminal rather than incremental damage. The impact burst settles for 1.1 seconds before the report and plays a short impact sound.
+Hull health is initialized and emitted in stats but not reduced by gameplay. Collision is terminal rather than incremental damage. On terrain impact, `TerrainManager.deformImpact()` carves and scorches a jagged blast crater directly into loaded chunk vertices (and scatters nearby rocks), while `CrashEffect` ejects world-tinted rock slabs, livery-colored hull panels, sparks, fireball, and smoke during a 1.45-second settle window with an upward camera pull before the Flight report.
 
 ## Plasma rechargers
 
@@ -129,7 +129,7 @@ The original ground-pad/conical-beam tower is active again. Low, centered passes
 
 Spawning now compares up to 18 distance/angle candidates. Reaction distance grows with actual speed; low fuel brings candidates closer and reduces turn angles. Each candidate checks pad slope and a ten-station, three-lane approach corridor. Feasible candidates are preferred; if none exist the lowest-penalty finite site is used, so reachability is not guaranteed. Missed towers far behind the heading expire early. See [ALGORITHMS.md](ALGORITHMS.md#plasma-tower-placement) for exact rules and tunables.
 
-Base drain is 0.04 per legacy tick, or 2.4 per simulated second before upgrades/multipliers. Boost multiplies it by 1.6; altitude multipliers apply as above. `fuel.enabled = false` skips both drain and marker updates/collection. No automatic eco-mode regeneration exists.
+Base drain is 0.04 per legacy tick, or 2.4 per simulated second before upgrades/multipliers. Tactical NOS boost multiplies drain by 3.4 (~8.16 plasma/s, ~1.6× higher cost per km than cruise) so boost is a deliberate burst resource; altitude multipliers apply as above. Towers spawn up to 950 m ahead (30 s lifetime) so the heading-up compass radar guides distant approaches, and successful fly-throughs trigger a procedural Web Audio chime (`RechargeSound`). `fuel.enabled = false` skips both drain and marker updates/collection. No automatic eco-mode regeneration exists.
 
 ## Atmosphere and lighting
 
@@ -145,9 +145,7 @@ SkyManager owns a camera-relative group with fixed world bearings:
 
 The sky has its own atmospheric shading rather than the terrain's distance fog. FogExp2 uses profile horizon color/density for terrain. This is stylized scenery, not physical orbital mechanics or volumetric scattering.
 
-The light rig consists of primary DirectionalLight, HemisphereLight, AmbientLight and fill DirectionalLight. Profile data supplies sunlight color/bearing/intensity and hemisphere/fill colors. The active light preset supplies intensities, ambient color and fill position; changing its letter does not replace the whole world palette.
-
-Primary sun position and target follow the ship, keeping the shadow frustum near gameplay. Sky sunlight and celestial illumination use the same profile direction. Default shadow resolution is 2048². No secondary sun or biome-driven intensity walk is active. Twilight/night disable below-horizon direct sunlight and its shadow rendering. Cool fill/hemisphere illumination preserves terrain readability at night; ambient intensity is scaled by time of day.
+The light rig is managed per time-of-day mood (`MOOD_RIGS` in `LightingManager.ts`) with a primary key `DirectionalLight` (2048² soft shadows), sky-to-darkened-ground `HemisphereLight`, low chromatic `AmbientLight` (never pure white), counter-azimuth cool sky fill, cross-angled horizon rim light, and a procedural sky PMREM `scene.environment` IBL map for metallic/clearcoat aircraft reflections. At Twilight and Night, `WorldProfile.lighting.intensity` remains 0 while `LightingManager` places a cool directional planetlight key aligned with the ringed planet's azimuth so night ridges cast dramatic shadows. Terrain chunks and ship meshes both cast and receive shadows.
 
 ## Camera, effects and aircraft
 
@@ -157,17 +155,17 @@ GameEngine smooths chase position/up/FOV, clamps the camera above terrain and pr
 
 ACES tone mapping, bloom and OutputPass preserve facets while emphasizing bright engines/plasma. Bloom is `0.35 + speedRatio × 0.15` where speedRatio spans internal minimum to maximum speed, not idle to cruise. Speed lines, shake and particle effects still contain render-frame-dependent/unseeded behavior.
 
-ShipModel retains the original procedural scout silhouette: long wings, slender fuselage, smoked canopy, twin nacelles and animated flaps. Refinements include material tuning, framed canopy, recessed engine intakes and tapered nozzle collars. During Shift boost, engine/wing glow lights and plumes are hidden while the wing trails remain visible; start, loop and release nitro clips play while boost is held. Existing center/±7.8 clearance sampling and flight physics are unchanged; the original wing tips extend beyond those samples. ShipPreview owns an independent manually orbitable flight study with bounded bank/pitch, drifting procedural atmosphere, particles and exhaust. It fits the animated model envelope, supports pause/reduced motion and stops rendering while offscreen/hidden. Preview motion is illustrative, not a flight simulation or weapon system.
+ShipModel retains the original procedural scout silhouette: long wings, slender fuselage, smoked canopy, twin nacelles and animated flaps. Refinements include material tuning, framed canopy, recessed engine intakes and tapered nozzle collars. During Shift boost, twin engine plumes and thruster lights surge smoothly while `BoostSound` synthesizes a zero-latency continuous procedural NOS afterburner burn (with speed modulation and release blowoff purge). Existing center/±7.8 clearance sampling and flight physics are unchanged. ShipPreview owns an independent flight study (orbitable in Hangar; locked non-draggable elevated 3/4 hero framing on the homepage over a slowly rotating 3D `HeroPlanet`).
 
 ## UI, persistence and upgrades
 
 **Sources:** [App.tsx](src/App.tsx), [PersistenceService.ts](src/engine/PersistenceService.ts), [Interface.tsx](src/components/Interface.tsx)
 
-App uses `mission / hangar / playing / result` screen state plus local pilot access and modal state. Native dialogs handle manual/pause focus and Escape. The in-flight radio lives beside plasma at lower right; it shuffles the configured tracks at each flight start, crossfades over 4.2 seconds, and repeats the same order until the flight ends. Music is on by default; its toggle is available in the HUD and pause dialog. The shared Flight Division UI replaces the old screen CSS imports.
+App uses `onboarding / mission / hangar / playing / result` screen state plus local pilot access and modal state. Native dialogs handle manual/pause focus and Escape. The in-flight radio lives beside plasma at lower right and is configured via `CONFIG.radio.playlist` (`'space'` default with 3 eerie 96 kbps MP3 tracks in `music/radio/space/`, or `'synthwave'` with the 4 legacy tracks retained in `music/radio/`). Tracks are dynamically imported and lazy-loaded (0 tracks if muted, only Track 0 on start, next track preloaded 16 s before end, finished deck unloaded after fade-out). After the silent 3.4 s cloud-break drop, Flight Radio fades in over 3.2 s, shuffles once per flight, crossfades over 4.2 seconds, and repeats the same order until the flight ends. Music is on by default; its toggle is available in the HUD and pause dialog. The shared Flight Division UI replaces the old screen CSS imports.
 
-Distance scoring adds 0.1 points per 3D world unit traveled during successful movement substeps; looping does not reset it. Plasma adds 500 per pickup. On terminal flight completion or explicit End flight & bank credits, App awards `floor(engine.points)` once. Closing/reloading the page mid-flight does not bank that in-flight score.
+Distance scoring adds `0.20` credits per world unit (`200 cr/km`) traveled during successful movement substeps; looping does not reset it. Plasma pickups pay `250 + round(350 × precision)` (`250–600 cr`) to reward low, centered passes. On terminal flight completion or explicit End flight & bank credits, App awards `floor(engine.points)` once. Closing/reloading the page mid-flight does not bank that in-flight score.
 
-Drive efficiency is the only purchasable upgrade: levels 1–5 cost 5,000 / 15,000 / 30,000 / 60,000 / 100,000 credits, each reducing base fuel drain by 10 percentage points (maximum 50%). Purchases are disabled when fuel is disabled. Four free finishes—Ceramic, Basalt, Fieldwork, Oxide—coexist with previously saved custom colors.
+Drive efficiency is the only purchasable upgrade: levels 1–5 cost `2,500 / 5,000 / 9,500 / 17,500 / 30,000` credits (`64,500 cr` total, ~1.9× geometric progression), reducing base plasma drain by `10% / 19% / 27% / 34% / 40%` so each tier delivers an evenly balanced `+5–6 s` cruise (`42 → 69 s`) and `+1.4–1.8 s` NOS (`12.2 → 20.4 s`) endurance gain. Purchases are disabled when fuel is disabled. Six free light aerospace finishes—Ceramic, Alabaster, Glacier, Titanium, Nimbus, and Quartz—coexist with previously saved custom colors.
 
 Legacy maxHealth levels are retained and still influence initialized capacity, but reinforcement is not sold and health UI is not displayed without damage mechanics.
 

@@ -148,7 +148,7 @@ export class PlasmaRecharger {
     const horizFactor = 1.0 - (horizDist / PR.collectionRadius) * 0.35;  // [0.65, 1.00]
     const precision = verticalFactor * horizFactor;
     const fuel = Math.max(18, PR.maxFuelReplenish * precision);
-    const points = 300 + Math.round(400 * precision);
+    const points = CONFIG.economy.pickupBaseCredits + Math.round(CONFIG.economy.pickupPrecisionBonus * precision);
 
     this.deactivate();
     return { fuel, points };

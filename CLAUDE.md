@@ -1,5 +1,7 @@
 # Contributor guidance
 
+> **AI Game Studio Protocol**: Follow [AGENTS.md](AGENTS.md) for non-negotiable guardrails, locked decisions, and summonable specialist roles in `.agents/skills/` (`game-director`, `game-artist`, `game-dev`, `game-sound-designer`, `game-economy-designer`, `game-tester`). These rules and skills are model- and tool-agnostic.
+
 Flight rendering temporarily applies interpolated ship transforms only during the render pass and restores physics transforms in a finally block. Collision/recharge/scoring must continue reading simulation state. New-destination selection uses discoverWorld; explicit codes and retries use createWorld. Plasma uses original ground-pad towers with one-shot swept beam collection and terrain-aware site scoring; see ALGORITHMS.md.
 
 Guidance for coding agents and contributors working in this repository. Current behavior is described in [GAMEMECHANICS.md](GAMEMECHANICS.md); engineering/game-feel invariants and regression rules in [GAME_RULES.md](GAME_RULES.md); visual rules in [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md); planned work in [TODO.md](TODO.md).

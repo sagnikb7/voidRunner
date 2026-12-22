@@ -35,10 +35,7 @@ export function Brand() {
         <path fill="#20688f" d="M32 16L29.2 25.5H32Z" />
       </g>
     </svg>
-    <span className="brand__wordmark">
-      <span className="brand__title">VoidRunner</span>
-      <small>Flight division</small>
-    </span>
+    <span className="brand__title">VoidRunner</span>
   </span>;
 }
 export function Modal({ title, children, onClose }: { title: string; children: React.ReactNode; onClose: () => void }) {

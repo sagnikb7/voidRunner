@@ -29,12 +29,21 @@ export function FlightRadio({ track, enabled, onToggle, className = '' }: {
 
 import type { TowerTelemetry } from '../engine/PlasmaRecharger';
 
-/** Compact heading-up circular radar showing active plasma tower bearing, distance, and expiry pulse. */
-export function FlightRadar({ tower }: { tower: TowerTelemetry | null }) {
+const CARDINALS: { label: 'N' | 'E' | 'S' | 'W'; deg: number }[] = [
+  { label: 'N', deg: 0 },
+  { label: 'E', deg: 90 },
+  { label: 'S', deg: 180 },
+  { label: 'W', deg: 270 },
+];
+const COMPASS_TICKS = Array.from({ length: 12 }, (_, i) => i * 30);
+
+/** Compact heading-up circular radar with rotating N/E/S/W compass dial and active plasma tower blip. */
+export function FlightRadar({ tower, heading = 0 }: { tower: TowerTelemetry | null; heading?: number }) {
   const maxRange = CONFIG.plasmaRecharger.spawning.maxDistance;
-  const cx = 42;
-  const cy = 42;
-  const maxR = 34;
+  const cx = 48;
+  const cy = 48;
+  const maxR = 32;
+  const labelR = 41.5;
 
   let blipX = cx;
   let blipY = cy;
@@ -49,26 +58,64 @@ export function FlightRadar({ tower }: { tower: TowerTelemetry | null }) {
     const r = Math.max(6, norm * maxR);
     blipX = cx + Math.sin(rad) * r;
     blipY = cy - Math.cos(rad) * r;
-    distLabel = `${Math.round(tower.distance)} m`;
+    distLabel = tower.distance >= 1000 ? `${(tower.distance / 1000).toFixed(2)} km` : `${Math.round(tower.distance)} m`;
     const side = tower.bearingDeg > 6 ? 'right' : tower.bearingDeg < -6 ? 'left' : 'ahead';
     ariaLabel = `Plasma tower ${Math.abs(Math.round(tower.bearingDeg))} degrees ${side}, ${distLabel}${tower.expiring ? ', expiring soon' : ''}`;
   }
 
   return (
     <div className="hud-radar" data-expiring={!!tower?.expiring} role="img" aria-label={ariaLabel}>
-      <svg viewBox="0 0 84 84" className="hud-radar__svg" aria-hidden="true">
+      <svg viewBox="0 0 96 96" className="hud-radar__svg" aria-hidden="true">
         <circle cx={cx} cy={cy} r={maxR} className="hud-radar__ring" />
         <circle cx={cx} cy={cy} r={maxR * 0.5} className="hud-radar__ring hud-radar__ring--inner" />
         <line x1={cx} y1={cy - maxR} x2={cx} y2={cy + maxR} className="hud-radar__axis" />
         <line x1={cx - maxR} y1={cy} x2={cx + maxR} y2={cy} className="hud-radar__axis" />
-        {/* Ship heading chevron (always up) */}
-        <path d={`M${cx} ${cy - 6} L${cx + 4} ${cy + 4} L${cx} ${cy + 2} L${cx - 4} ${cy + 4} Z`} className="hud-radar__ship" />
+        {/* Rotating compass bezel ticks (every 30°, major ticks on cardinals) */}
+        <g transform={`rotate(${-heading} ${cx} ${cy})`}>
+          {COMPASS_TICKS.map(deg => {
+            const major = deg % 90 === 0;
+            const rad = (deg * Math.PI) / 180;
+            const r0 = maxR - (major ? 2.5 : 1.5);
+            const r1 = maxR + (major ? 2.5 : 1.5);
+            return (
+              <line
+                key={deg}
+                x1={cx + Math.sin(rad) * r0}
+                y1={cy - Math.cos(rad) * r0}
+                x2={cx + Math.sin(rad) * r1}
+                y2={cy - Math.cos(rad) * r1}
+                className={deg === 0 ? 'hud-radar__tick hud-radar__tick--north' : major ? 'hud-radar__tick hud-radar__tick--major' : 'hud-radar__tick'}
+              />
+            );
+          })}
+        </g>
+        {/* Upright N / E / S / W cardinal dial labels */}
+        {CARDINALS.map(({ label, deg }) => {
+          const rad = ((deg - heading) * Math.PI) / 180;
+          const x = cx + Math.sin(rad) * labelR;
+          const y = cy - Math.cos(rad) * labelR;
+          return (
+            <text
+              key={label}
+              x={x}
+              y={y}
+              textAnchor="middle"
+              dominantBaseline="central"
+              className={label === 'N' ? 'hud-radar__cardinal hud-radar__cardinal--north' : 'hud-radar__cardinal'}
+            >
+              {label}
+            </text>
+          );
+        })}
+        {/* Fixed ship heading lubber notch at 12 o'clock + center chevron */}
+        <path d={`M${cx} ${cy - maxR - 0.5} L${cx - 2.2} ${cy - maxR - 4} L${cx + 2.2} ${cy - maxR - 4} Z`} className="hud-radar__lubber" />
+        <path d={`M${cx} ${cy - 5.5} L${cx + 3.8} ${cy + 3.8} L${cx} ${cy + 1.8} L${cx - 3.8} ${cy + 3.8} Z`} className="hud-radar__ship" />
         {tower?.active && (
           clamped ? (
-            <circle cx={blipX} cy={blipY} r="4.2" className="hud-radar__blip hud-radar__blip--edge" />
+            <circle cx={blipX} cy={blipY} r="4" className="hud-radar__blip hud-radar__blip--edge" />
           ) : (
             <polygon
-              points={`${blipX},${blipY - 5} ${blipX + 4.5},${blipY} ${blipX},${blipY + 5} ${blipX - 4.5},${blipY}`}
+              points={`${blipX},${blipY - 4.8} ${blipX + 4.3},${blipY} ${blipX},${blipY + 4.8} ${blipX - 4.3},${blipY}`}
               className="hud-radar__blip"
             />
           )
@@ -111,35 +158,47 @@ export function FlightHUD({ stats, fuelEnabled, track, musicEnabled, onToggleMus
     : altitude >= CONFIG.altitude.warningThreshold
       ? 'warn'
       : 'safe';
+  const reservePct = Math.round(reserve * 100);
+  const navBooted = stats.entryProgress >= 0.44;
+  const sysBooted = stats.entryProgress >= 0.72;
   const distanceLabel = stats.dist >= 1000 ? `${(stats.dist / 1000).toFixed(1)} km` : `${Math.round(stats.dist)} m`;
   return <section className="flight-deck" aria-label="Flight instruments">
-    <div className="hud-pod hud-navigation">
+    <div className="hud-pod hud-navigation" data-booted={navBooted}>
       <div className="hud-speed">
         <span className="hud-label hud-label--icon"><Gauge aria-hidden="true" />Airspeed</span>
-        <div><strong>{speed}</strong><small>km/h</small></div>
+        <div className="hud-speed__value"><strong>{speed}</strong><small>km/h</small></div>
         <div className="hud-altitude" data-alt-zone={altZone}>
           <span>Alt</span>
           <span>{altitude}{altitude >= 110 && <small> / {CONFIG.altitude.warningThreshold}</small>} <small>m</small></span>
         </div>
       </div>
+      <div className="hud-divider" aria-hidden="true" />
       <div className="hud-terrain" data-warning={!!stats.warning} data-clearance={clearanceZone}>
-        <span className="hud-label">{stats.isCrashing ? 'Impact' : stats.boosting ? 'Boost' : 'Cruise'}</span>
+        <div className="hud-row-head">
+          <span className="hud-label">{stats.isCrashing ? 'Impact' : stats.boosting ? 'Boost' : 'Cruise'}</span>
+          <span className="hud-readout">{clearance} m</span>
+        </div>
         <meter aria-label="Ground clearance in metres, scale capped at 100" min={0} max={100} low={15} high={30} optimum={100} value={clearance} />
         <div className="hud-terrain-meta hud-caption">
           <span>Clearance</span>
           <span aria-label={`Distance ${distanceLabel}`}>{distanceLabel}</span>
         </div>
       </div>
-      <FlightRadar tower={stats.tower} />
+      <div className="hud-divider" aria-hidden="true" />
+      <FlightRadar tower={stats.tower} heading={stats.heading} />
     </div>
-    <div className="hud-pod hud-systems">
+    <div className="hud-pod hud-systems" data-booted={sysBooted}>
       {fuelEnabled && <div className="hud-reserve" data-low={reserve <= .25}>
-        <span className="hud-label hud-label--icon"><Zap aria-hidden="true" />Plasma</span>
+        <div className="hud-row-head">
+          <span className="hud-label hud-label--icon"><Zap aria-hidden="true" />Plasma</span>
+          <span className="hud-readout">{reservePct}%</span>
+        </div>
         <meter aria-label="Plasma reserve" id="plasma-meter" min={0} max={1} low={.25} optimum={1} value={reserve} />
         <span className="hud-caption" role="status">{stats.statusMessage || (reserve <= .25 ? 'Low reserve' : 'Online')}</span>
       </div>}
+      {fuelEnabled && <div className="hud-divider" aria-hidden="true" />}
       <FlightRadio track={track} enabled={musicEnabled} onToggle={onToggleMusic} className="flight-radio--hud" />
     </div>
-    <span className="hud-pause-hint">Press ESC to pause</span>
+    <span className="hud-pause-hint" data-booted={navBooted}><kbd>ESC</kbd> Pause</span>
   </section>;
 }

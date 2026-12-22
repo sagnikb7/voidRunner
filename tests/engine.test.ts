@@ -16,6 +16,11 @@ import { createParticleTexture } from '../src/engine/ParticleTexture';
 import { CrashEffect } from '../src/engine/CrashEffect';
 import { speedBuffetEnvelope, easeSpeedBuffet } from '../src/engine/SpeedBuffet';
 import { FlightRecord } from '../src/engine/FlightRecord';
+import { BoostSound } from '../src/engine/BoostSound';
+import { RechargeSound } from '../src/engine/RechargeSound';
+import { LightingManager } from '../src/engine/LightingManager';
+import { MusicManager, RADIO_PLAYLISTS, getRadioTracks } from '../src/engine/MusicManager';
+import { SandboxTutorial, SANDBOX_STEPS } from '../src/engine/SandboxTutorial';
 
 const flightRecord = new FlightRecord();
 flightRecord.advance(.5, 20, 360, 25);
@@ -56,6 +61,15 @@ let impactDisposed = false;
 fragments.geometry.addEventListener('dispose', () => { impactDisposed = true; });
 impact.dispose();
 assert.ok(impactDisposed);
+
+{
+  const scene = new THREE.Scene();
+  const tm = new TerrainManager(createWorld(8));
+  tm.update(new THREE.Vector3(0, 40, 0), scene, 0);
+  const modified = tm.deformImpact(0, 0, 30, 12);
+  assert.ok(modified > 0, 'deformImpact carves and scorches terrain vertices at impact site');
+  tm.dispose(scene);
+}
 
 const softParticle = createParticleTexture();
 const texels = softParticle.image.data;
@@ -236,7 +250,7 @@ for (let seed = 0; seed < 100; seed++) {
   assert.equal(world.terrain.colors.length, world.terrain.regions.length);
   assert.equal(world.terrain.forms.length, world.terrain.regions.length);
 }
-assert.equal(families.size, 4, 'seeds must cover all four world families');
+assert.equal(families.size, 6, 'seeds must cover all six world families');
 assert.equal(JSON.stringify(skyDefaults), defaultsBefore, 'profiles cannot mutate shared defaults');
 assert.equal(parseWorldCode(' ffffffff '), 4294967295);
 for (const code of ['123', 'ZZZZZZZZ', '-0000001', '100000000', '']) assert.equal(parseWorldCode(code), null);
@@ -315,4 +329,235 @@ for (const hz of [30, 60, 90, 144]) {
     lastRendered = rendered;
   }
   clock.reset(); assert.equal(clock.alpha, 0);
+}
+
+{
+  // BoostSound: safe without AudioContext and full Web Audio lifecycle with mocked graph
+  const headlessBoost = new BoostSound();
+  headlessBoost.start();
+  headlessBoost.update(0.5);
+  headlessBoost.stop();
+  headlessBoost.dispose();
+
+  let closed = false;
+  let startedSources = 0;
+  let stoppedSources = 0;
+  let targetCalls = 0;
+  const makeParam = (initial = 0) => ({
+    value: initial,
+    setValueAtTime(v: number) { this.value = v; },
+    linearRampToValueAtTime(v: number) { this.value = v; },
+    exponentialRampToValueAtTime(v: number) { this.value = v; },
+    cancelScheduledValues() {},
+    setTargetAtTime(v: number) { this.value = v; targetCalls++; },
+  });
+  class MockNode {
+    connect() {}
+    disconnect() {}
+  }
+  class MockSource extends MockNode {
+    onended: (() => void) | null = null;
+    start() { startedSources++; }
+    stop() { stoppedSources++; this.onended?.(); }
+  }
+  class MockAudioContext {
+    sampleRate = 48000;
+    currentTime = 0;
+    state = 'running';
+    destination = new MockNode();
+    resume() { return Promise.resolve(); }
+    close() { closed = true; return Promise.resolve(); }
+    createGain() { return Object.assign(new MockNode(), { gain: makeParam(1) }); }
+    createDynamicsCompressor() {
+      return Object.assign(new MockNode(), {
+        threshold: makeParam(-14), knee: makeParam(18), ratio: makeParam(4),
+        attack: makeParam(0.004), release: makeParam(0.12),
+      });
+    }
+    createWaveShaper() { return Object.assign(new MockNode(), { curve: null, oversample: 'none' }); }
+    createBiquadFilter() {
+      return Object.assign(new MockNode(), {
+        type: 'lowpass', frequency: makeParam(350), Q: makeParam(1), gain: makeParam(0),
+      });
+    }
+    createOscillator() {
+      return Object.assign(new MockSource(), { type: 'sine', frequency: makeParam(440), detune: makeParam(0) });
+    }
+    createBuffer(channels: number, length: number) {
+      const data = Array.from({ length: channels }, () => new Float32Array(length));
+      return { getChannelData: (c: number) => data[c], duration: length / this.sampleRate };
+    }
+    createBufferSource() { return Object.assign(new MockSource(), { buffer: null, loop: false }); }
+  }
+
+  let mockCtx: MockAudioContext | null = null;
+  const win = globalThis.window as unknown as Record<string, unknown>;
+  const prevAudioCtx = win.AudioContext;
+  win.AudioContext = class extends MockAudioContext {
+    constructor() { super(); mockCtx = this; }
+  };
+  try {
+    const boost = new BoostSound();
+    boost.start();
+    assert.ok(mockCtx, 'creates AudioContext on first start');
+    assert.ok(startedSources >= 9, 'launches ignition + multi-layer burn sources');
+    mockCtx!.currentTime = 0.5;
+    boost.update(0.85);
+    assert.ok(targetCalls >= 5, 'modulates burn parameters with speed ratio');
+    boost.stop();
+    assert.ok(stoppedSources >= 9, 'stops active burn and schedules blowoff');
+    // Rapid re-trigger and clean teardown
+    mockCtx!.currentTime = 0.6;
+    boost.start();
+    boost.dispose();
+    assert.equal(closed, true, 'dispose closes AudioContext');
+
+    // RechargeSound: triggers sweep + chime + sub-pulse and disposes cleanly
+    closed = false;
+    const prevStarted = startedSources;
+    const recharge = new RechargeSound();
+    recharge.play(0.9);
+    assert.ok(startedSources - prevStarted >= 8, 'launches plasma recharge sweep, chime and sub-pulse');
+    recharge.dispose();
+    assert.equal(closed, true, 'RechargeSound dispose closes AudioContext');
+  } finally {
+    win.AudioContext = prevAudioCtx;
+  }
+  console.log('PASS BoostSound and RechargeSound procedural Web Audio lifecycles');
+}
+
+// ── Locked Design & Economy Decision Invariants (TDD Guardrail Suite) ────────
+// Prevents accidental regressions of explicit user decisions across future sessions.
+{
+  // 1. Tactical NOS plasma economy: NOS must burn significantly faster per km than cruising
+  const baseDrainPerSec = CONFIG.fuel.drainRate * 60;
+  const nosDrainPerSec = baseDrainPerSec * CONFIG.fuel.boostDrainMultiplier;
+  const maxContinuousNosSeconds = CONFIG.fuel.max / nosDrainPerSec;
+  assert.ok(CONFIG.fuel.boostDrainMultiplier >= 3.0, 'NOS must be a tactical burst resource (boostDrainMultiplier >= 3.0)');
+  assert.ok(maxContinuousNosSeconds > 8 && maxContinuousNosSeconds <= 16, 'Full tank continuous NOS must stay bounded (~10-15s)');
+  const cruiseMps = CONFIG.speed.cruise * CONFIG.shipControls.forwardScale * 60;
+  const maxMps = CONFIG.speed.max * CONFIG.shipControls.forwardScale * 60;
+  assert.ok((nosDrainPerSec / maxMps) > (baseDrainPerSec / cruiseMps), 'NOS must cost more plasma per metre than cruising');
+
+  // 1b. Calibrated progression economy: geometric tier costs & balanced endurance steps
+  const costs = CONFIG.upgrades.costs;
+  const eff = CONFIG.upgrades.efficiencyByLevel;
+  assert.equal(costs.length, eff.length, 'Upgrade costs and efficiency curves must match in tier count');
+  const totalUpgradeCost = costs.reduce((sum, c) => sum + c, 0);
+  assert.ok(totalUpgradeCost >= 45000 && totalUpgradeCost <= 90000, 'Total 5-tier upgrade cost stays achievable (~18-25 runs, not 80+)');
+  for (let tier = 1; tier < costs.length; tier++) {
+    assert.ok(costs[tier] > costs[tier - 1], 'Upgrade costs strictly increase per tier');
+    assert.ok(eff[tier] > eff[tier - 1] && eff[tier] <= 0.45, 'Efficiency strictly increases and stays capped <= 45%');
+  }
+  assert.ok(CONFIG.economy.pickupPrecisionBonus > CONFIG.economy.pickupBaseCredits, 'Precision low passes reward significantly more than rim passes');
+
+  // 2. Radar-guided world & plasma tower range
+  assert.ok(CONFIG.terrain.renderDist >= 4, 'Terrain streaming retains at least 9x9 chunks for distant ridge visibility');
+  assert.ok(CONFIG.plasmaRecharger.spawning.maxDistance >= 900, 'Healthy-fuel plasma towers spawn far enough to require HUD radar');
+  assert.ok(CONFIG.plasmaRecharger.spawning.maxSearchDistance >= CONFIG.plasmaRecharger.spawning.maxDistance, 'Search distance covers maxDistance');
+  assert.ok(CONFIG.plasmaRecharger.lifetime >= 28 && CONFIG.plasmaRecharger.lifetime < 31, 'Tower lifetime supports long radar legs');
+
+  // 3. Physical speed calibration & speed-honest motion cues (braking must never spike speed lines)
+  const cruiseKmh = cruiseMps * 3.6;
+  assert.ok(cruiseKmh >= 260 && cruiseKmh <= 330, 'Calibrated cruise speed stays in realistic aerospace band');
+  assert.ok(CONFIG.camera.maxFov - CONFIG.camera.fov >= 12, 'Dynamic FOV expansion stays expressive across airbrake -> NOS');
+  const brakeShip = new ShipController(upgrades);
+  for (let i = 0; i < 30; i++) brakeShip.update(1);
+  const cruiseMotion = brakeShip.motionIntensity;
+  assert.ok(cruiseMotion > 0.05 && cruiseMotion < 0.35, 'Steady cruise has subtle airflow cue, never zero or extreme');
+  const brakeDown = new Event('keydown');
+  Object.assign(brakeDown, { key: ' ', code: 'Space' });
+  events.dispatchEvent(brakeDown);
+  for (let i = 0; i < 15; i++) brakeShip.update(1);
+  assert.ok(brakeShip.motionIntensity <= cruiseMotion + 0.01, 'Airbraking must never spike speed-line motionIntensity above cruise');
+  brakeShip.dispose();
+
+  // 4. LightingManager time-of-day rig: directional key in all 5 moods (including nocturnal planetlight) & chromatic ambient
+  for (const seed of [0, 3, 5, 7, 8]) {
+    const profile = createWorld(seed);
+    const lScene = new THREE.Scene();
+    const lm = new LightingManager(lScene, profile);
+    assert.ok(lm.sun.intensity > 0.5, `${profile.conditions.timeOfDay} must have active directional key light`);
+    assert.ok(lm.recommendedExposure >= 0.9 && lm.recommendedExposure <= 1.25, 'Exposure stays in calibrated ACES range');
+    const ambient = lScene.children.find(c => c instanceof THREE.AmbientLight) as THREE.AmbientLight | undefined;
+    assert.ok(ambient && ambient.intensity <= 0.12, 'Ambient light stays restrained to preserve facet contrast');
+    assert.ok(ambient && ambient.color.getHex() !== 0xffffff, 'Ambient light must be chromatic, never chalky pure white');
+    lm.dispose();
+  }
+
+  // 5. Destructive crash timing & no re-introduced headlights
+  assert.ok(CONFIG.crash.timerDuration >= 1.35, 'Crash window allows destructive crater & wreckage to read before debrief');
+  const checkShip = new ShipModel('#dce4ec', '#e07a3d');
+  let hasHeadlights = false;
+  checkShip.group.traverse(obj => { if (obj.name.toLowerCase().includes('headlight')) hasHeadlights = true; });
+  assert.equal(hasHeadlights, false, 'Headlights remain removed unless explicitly requested');
+  checkShip.dispose();
+
+  // 6. Flight Radio playlist switch & lazy loading
+  assert.equal(CONFIG.radio.playlist, 'space', 'Flight Radio defaults to the eerie space playlist');
+  assert.equal(getRadioTracks().length, 3, 'Active space playlist ships 3 tracks');
+  assert.equal(RADIO_PLAYLISTS.synthwave.length, 4, 'Legacy synthwave playlist remains available on disk & config');
+  {
+    const prevAudio = (globalThis as Record<string, unknown>).Audio;
+    const prevDoc = (globalThis as Record<string, unknown>).document;
+    class FakeAudio {
+      preload = 'none';
+      volume = 0;
+      src = '';
+      currentTime = 0;
+      duration = 160;
+      readyState = 4;
+      addEventListener() {}
+      removeEventListener() {}
+      pause() {}
+      load() {}
+      removeAttribute(attr: string) { if (attr === 'src') this.src = ''; }
+      play() { return Promise.resolve(); }
+    }
+    (globalThis as Record<string, unknown>).Audio = FakeAudio;
+    (globalThis as Record<string, unknown>).document = { addEventListener() {}, removeEventListener() {} };
+    try {
+      const loadCalls = [0, 0, 0];
+      const tracks = [0, 1, 2].map(i => ({
+        title: `Space ${i}`,
+        load: () => { loadCalls[i]++; return Promise.resolve(`/mock/space-${i}.mp3`); },
+      }));
+
+      // Muted start loads zero tracks until unmuted
+      const muted = new MusicManager(tracks);
+      muted.start(false);
+      assert.equal(loadCalls.reduce((a, b) => a + b, 0), 0, 'Muted radio start loads 0 tracks');
+      muted.stop();
+
+      // Active start lazily loads ONLY the first track, not all 3
+      const active = new MusicManager(tracks);
+      active.start(true);
+      assert.equal(loadCalls.reduce((a, b) => a + b, 0), 1, 'Active radio start lazily loads only 1 track upfront');
+      active.stop();
+    } finally {
+      (globalThis as Record<string, unknown>).Audio = prevAudio;
+      (globalThis as Record<string, unknown>).document = prevDoc;
+    }
+  }
+
+  // 7. Onboarding orbital flight sandbox tutorial progression
+  {
+    assert.deepEqual(SANDBOX_STEPS.map(s => s.id), ['pitch', 'bank', 'rudder', 'brake', 'nos'], 'Sandbox walks through 5 flight controls in order');
+    const tut = new SandboxTutorial();
+    const idle = { pitch: false, bank: false, rudder: false, brake: false, nos: false };
+    // Wrong input does not advance Pitch step
+    let st = tut.update(0.5, { ...idle, nos: true });
+    assert.equal(st.stepIndex, 0);
+    assert.equal(st.progress, 0);
+    // Complete all 5 steps sequentially
+    for (const step of SANDBOX_STEPS) {
+      st = tut.update(step.holdSeconds + 0.05, { ...idle, [step.id]: true });
+      assert.equal(st.justVerified, true, `${step.id} enters verified pause`);
+      st = tut.update(0.7, idle);
+    }
+    assert.equal(st.completed, true, 'Completing all 5 steps finishes orientation');
+    assert.equal(st.currentStep, null);
+  }
+
+  console.log('PASS locked design & economy decision invariants (TDD guardrail suite)');
 }

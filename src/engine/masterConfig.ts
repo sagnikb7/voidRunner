@@ -20,7 +20,7 @@ const masterConfig = {
   // upgradeEfficiency reduces drain by 10% per level.
   fuel: {
     enabled: true,            // Independent survival module; disable for future combat modes.
-    boostDrainMultiplier: 1.6,
+    boostDrainMultiplier: 3.4,// Tactical NOS burn (~8.2 plasma/s, ~1.6× higher cost per km than cruise)
     max: 100,
     drainRate: 0.04,           // base plasma consumed per frame-tick
     upgradeEfficiency: 0.1,    // 10% drain reduction per upgrade level
@@ -58,7 +58,7 @@ const masterConfig = {
     airbrakeDrag: 0.04,
     damping: 0.88,          // 0.88 = 12% rotation decay per frame (air resistance)
     agilityReduction: 0.3,  // Keep aiming authority at high speed.
-    forwardScale: 0.01,     // converts speed to position movement per tick
+    forwardScale: 0.0135,   // converts speed to position movement per tick (true m/s = speed × forwardScale × 60)
     gravityScale: 0.15,     // scales gravity for flight feel (lower = floatier)
   },
 
@@ -78,8 +78,8 @@ const masterConfig = {
   // Third-person chase camera. offset = position behind ship, lookAtOffset = focus ahead.
   // FOV widens at high speed for a sense of velocity (fov → maxFov).
   camera: {
-    fov: 75,                // base field of view (degrees)
-    maxFov: 83,             // Restrained acceleration zoom preserves aiming readability.
+    fov: 73,                // base field of view (degrees) at min speed
+    maxFov: 88,             // Dynamic speed-FOV expansion sells acceleration while preserving aim.
     aimDistance: 180,       // Boresight convergence distance for future weapons.
     near: 0.1,              // near clipping plane
     far: 3000,              // far clipping plane — matches fog fade
@@ -106,18 +106,18 @@ const masterConfig = {
     maxFuelReplenish: 75,   // max fuel at point-blank flyover (floor 18 on rim pass)
     collectionRadius: 15,   // horizontal collection radius inside the beam height
     shipGlowDuration: 1.2,  // seconds the ship glows after collecting
-    lifetime: 26,           // seconds before uncollected recharger expires (last 6s amber pulse)
+    lifetime: 30,           // seconds before uncollected recharger expires (last 6s amber pulse)
     maxAngleOffset: .85,    // ~49° max lateral deviation so flights genuinely bank & weave
     difficultyRampCount: 8, // collections before full weave spread unlocks
     collectPoints: 500,     // nominal score baseline (scaled 390–700 by precision)
     spawning: {
       reactionSeconds: 3.5,
-      maxSearchDistance: 650,
+      maxSearchDistance: 1050,
       routeClearance: 16,
       passedDistance: 180,
       firstDistance: 500,   // first recharger is placed ahead for immediate sightline
-      minDistance: 280,     // closest spawn when fuel is low
-      maxDistance: 600,     // farthest spawn when fuel is full
+      minDistance: 320,     // closest spawn when fuel is low
+      maxDistance: 950,     // farthest spawn when fuel is full (often beyond direct visibility → use radar)
     },
   },
 
@@ -188,7 +188,7 @@ const masterConfig = {
   // ── Crash Sequence ─────────────────────────────────────────────────────────
   // What happens visually when the ship dies.
   crash: {
-    timerDuration: 1.1,     // impact burst / settle before the flight report
+    timerDuration: 1.45,    // impact burst / crater settle before the flight report
     shakeTimerInitial: 1.0, // camera shake duration on crash
     shakeMinimum: 0.8,      // minimum shake maintained during crash
     cameraRollSpeed: 0.2,   // camera barrel-roll speed during crash
@@ -218,10 +218,26 @@ const masterConfig = {
     statusMessageDuration: 2.0,  // seconds "+35 PLASMA" text stays visible
   },
 
-  // ── Upgrades ───────────────────────────────────────────────────────────────
-  // Shop prices per upgrade level. Index 0 = already unlocked, index 5 = max tier.
+  // ── Upgrades & Economy ─────────────────────────────────────────────────────
+  // Calibrated progression: ~2,500 cr per solid 45s flight; 5 tiers (~1.9× geometric curve,
+  // 64,500 cr total ≈ 18–25 runs to max). Diminishing % steps keep each tier's real flight-time
+  // gain evenly balanced (+5–6 s cruise, +1.4–1.8 s NOS per tier).
+  economy: {
+    creditsPerMeter: 0.20,       // 200 cr / km survived
+    pickupBaseCredits: 250,      // guaranteed floor on any plasma tower pass
+    pickupPrecisionBonus: 350,   // up to +350 cr (600 cr total) for low, centered bullseye passes
+  },
+
   upgrades: {
-    costs: [0, 5000, 15000, 30000, 60000, 100000],
+    costs: [0, 2500, 5000, 9500, 17500, 30000],
+    efficiencyByLevel: [0, 0.10, 0.19, 0.27, 0.34, 0.40],
+  },
+
+  // ── Flight Radio ───────────────────────────────────────────────────────────
+  // Active radio playlist. Switch between 'space' (3 eerie deep-space tracks)
+  // and 'synthwave' (legacy 4-track synthwave set); inactive tracks are never loaded.
+  radio: {
+    playlist: 'space' as 'space' | 'synthwave',
   },
 
 };

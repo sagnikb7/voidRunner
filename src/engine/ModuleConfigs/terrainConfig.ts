@@ -17,7 +17,7 @@ const terrainConfig = {
 
   chunkSize: 200,  // world-units per terrain tile
   chunkRes: 16,    // vertex resolution per chunk (32×32 grid) — lower = more low-poly, fewer triangles
-  renderDist: 3,   // chunks loaded in each direction from player
+  renderDist: 4,   // chunks loaded in each direction from player (9×9 = 81 chunks, ~1.8 km span)
   baseHeight: -45, // global height offset (shifts entire terrain down)
   groupYOffset: -50, // Y position of chunk groups (visual offset)
 

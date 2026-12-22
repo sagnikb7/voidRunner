@@ -1,7 +1,7 @@
 import skyDefaults from './ModuleConfigs/skyConfig';
 import { randomStream } from './Simulation';
 
-export type WorldKind = 'desert' | 'ice' | 'volcanic' | 'mineral';
+export type WorldKind = 'desert' | 'ice' | 'volcanic' | 'mineral' | 'canyon' | 'tundra';
 export type Landform = 'plain' | 'hills' | 'ridge';
 export type TimeOfDay = 'Dawn' | 'Daylight' | 'Golden hour' | 'Twilight' | 'Night';
 export interface WorldProfile {
@@ -24,6 +24,8 @@ const families = [
   { kind: 'ice', classification: 'Glacial terrestrial', names: ['Nivalis', 'Boreal', 'Iskra'], description: 'Broad ice fields meet fractured escarpments beneath a cold, thin atmosphere.', atmosphereLabel: 'Thin ice-crystal haze', colors: ['#b8cbd1', '#8eafbc', '#6c869f'], regions: ['Ice field', 'Fractured shelf', 'Glacial ridge'], forms: ['plain', 'hills', 'ridge'], zenith: '#0c2546', middle: '#4c7e99', horizon: '#a3c2c9', ground: '#6a8a9b', light: '#edf1df', amplitude: 1.2, frequency: 1.1, haze: 0.003 },
   { kind: 'volcanic', classification: 'Volcanic terrestrial', names: ['Vesper', 'Cinder', 'Obsidian'], description: 'Ancient calderas, basalt terraces and serrated peaks emerge through copper haze.', atmosphereLabel: 'Dense silicate haze', colors: ['#82726a', '#685954', '#9d6950'], regions: ['Caldera floor', 'Basalt terrace', 'Volcanic ridge'], forms: ['plain', 'hills', 'ridge'], zenith: '#241d39', middle: '#765568', horizon: '#b67f67', ground: '#70535e', light: '#ffc49c', amplitude: 1.25, frequency: 0.9, haze: 0.004 },
   { kind: 'mineral', classification: 'Mineral terrestrial', names: ['Aster', 'Serein', 'Ione'], description: 'Pale salt pans and mineral-stained badlands stretch beneath a mineral-rich atmosphere.', atmosphereLabel: 'Fine saline aerosol', colors: ['#c4bbad', '#a48f9d', '#82798e'], regions: ['Salt basin', 'Mineral badlands', 'Weathered highland'], forms: ['plain', 'hills', 'ridge'], zenith: '#212443', middle: '#716c91', horizon: '#b4a0b0', ground: '#7b748e', light: '#f5d8c5', amplitude: 0.95, frequency: 1.0, haze: 0.0034 },
+  { kind: 'canyon', classification: 'Red-rock terrestrial', names: ['Meridian', 'Cairn', 'Saffron'], description: 'Stratified terracotta mesas drop into wind-scoured chasms and oxidized iron flats.', atmosphereLabel: 'Warm iron-oxide dust', colors: ['#c98f6c', '#a95e43', '#753d34'], regions: ['Red flat', 'Mesa terrace', 'Chasm rim'], forms: ['plain', 'hills', 'ridge'], zenith: '#21294a', middle: '#7e6374', horizon: '#cfa084', ground: '#7f5852', light: '#ffd4a6', amplitude: 1.15, frequency: 0.95, haze: 0.0036 },
+  { kind: 'tundra', classification: 'Boreal terrestrial', names: ['Kestrel', 'Valkyr', 'Oslo'], description: 'Lichen-swept highland moors rise toward frost-rimmed granite escarpments.', atmosphereLabel: 'Crisp sub-arctic mist', colors: ['#778778', '#586968', '#98a6a2'], regions: ['Lichen moor', 'Slate highland', 'Granite crag'], forms: ['plain', 'hills', 'ridge'], zenith: '#122642', middle: '#4f7688', horizon: '#9fb8be', ground: '#5c7278', light: '#eef3e6', amplitude: 1.08, frequency: 1.05, haze: 0.0031 },
 ] as const;
 
 export function newWorldSeed(): number {
@@ -109,6 +111,8 @@ function varySky(world: Omit<WorldProfile, 'conditions'>): WorldProfile {
     { name: 'Amethyst', tint: '#9166b0' },
     { name: 'Copper veil', tint: '#bc7151' },
     { name: 'Jade haze', tint: '#529a88' },
+    { name: 'Saffron dusk', tint: '#c98c4b' },
+    { name: 'Cobalt veil', tint: '#4664a8' },
   ];
   const style = styles[Math.floor(styleRandom() * styles.length)];
   const night = time.name === 'Night';

@@ -36,12 +36,14 @@ export const ShipPreview: React.FC<ShipPreviewProps> = ({ skinColor, accentColor
     renderer.domElement.setAttribute('aria-hidden', 'true');
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(35, 1, .1, 200);
-    const controls = new OrbitControls(camera, element);
-    controls.enablePan = false; controls.enableZoom = false; controls.enableDamping = false;
-    controls.minPolarAngle = .25; controls.maxPolarAngle = Math.PI - .25;
+    const controls = minimal ? null : new OrbitControls(camera, element);
+    if (controls) {
+      controls.enablePan = false; controls.enableZoom = false; controls.enableDamping = false;
+      controls.minPolarAngle = .25; controls.maxPolarAngle = Math.PI - .25;
+    }
     const ship = new ShipModel(skinColor, accentColor);
     scene.add(ship.group);
-    const lighting = new LightingManager(scene, world);
+    const lighting = new LightingManager(scene, world, renderer);
     // Soft inspection fill keeps dark-world finishes legible against the hangar backdrop.
     scene.add(new THREE.HemisphereLight(0xdce8ef, 0x667482, .65));
     const inspectionFill = new THREE.DirectionalLight(0xf3eee4, .8);
@@ -49,7 +51,8 @@ export const ShipPreview: React.FC<ShipPreviewProps> = ({ skinColor, accentColor
     scene.add(inspectionFill);
     const sweep = new THREE.DirectionalLight(0xd4e8ff, .15);
     sweep.position.set(8, 3, 5); scene.add(sweep);
-    const view = new THREE.Vector3(10, 5, 6).normalize();
+    const defaultView = minimal ? new THREE.Vector3(7.5, 11.5, 6.5) : new THREE.Vector3(10, 5, 6);
+    const view = defaultView.clone().normalize();
     const dustGeometry = new THREE.BufferGeometry();
     const dust = new Float32Array(90 * 3);
     for (let i = 0; i < 90; i++) {
@@ -81,11 +84,12 @@ export const ShipPreview: React.FC<ShipPreviewProps> = ({ skinColor, accentColor
     const moving = () => !pausedRef.current && !media.matches && visible && !document.hidden && !disposed && !lost;
     const pose = (dt: number) => {
       const { roll, pitch, y, z, boost } = previewFlightMotion(time);
-      ship.group.rotation.set(pitch, 0, roll);
+      const yaw = minimal ? Math.sin(time * .41) * (3.5 * Math.PI / 180) : 0;
+      ship.group.rotation.set(pitch, yaw, roll);
       ship.group.position.set(0, y, z);
-      ship.setControlSurfaces(pitch / .15, roll / .3, dt * 60);
+      ship.setControlSurfaces(pitch / .15, roll / .3, dt * 60, false, yaw / .12);
       const glow = THREE.MathUtils.lerp(CONFIG.shipGlow.idleBase, CONFIG.shipGlow.thrustTarget, boost);
-      ship.setThrusterGlow(glow, glow);
+      ship.setThrusterGlow(glow, glow, boost > .15);
       sweep.position.set(Math.sin(time * .28) * 9, 4, Math.cos(time * .28) * 9);
       sweep.intensity = .1 + (Math.sin(time * .28) * .5 + .5) * .2;
       dustMaterial.opacity = .2 + boost * .3;
@@ -120,17 +124,17 @@ export const ShipPreview: React.FC<ShipPreviewProps> = ({ skinColor, accentColor
       const vertical = Math.tan(halfFov), horizontal = vertical * camera.aspect;
       let distance = 0;
       for (const p of fitPoints) distance = Math.max(distance, p.dot(view) + 1.1 + Math.max((Math.abs(p.dot(cameraRight)) + 1) * 1.18 / horizontal, (Math.abs(p.dot(cameraUp)) + .6) * 1.3 / vertical));
-      if (minimal) distance *= 0.74;
+      if (minimal) distance *= 0.68;
       camera.position.copy(view).multiplyScalar(distance);
       camera.lookAt(0, 0, 0); camera.updateProjectionMatrix();
       renderer.setSize(w, h, false); sync();
     };
     camera.position.copy(view);
     const change = () => fit();
-    controls.addEventListener('change', change);
-    resetRef.current = () => { camera.position.set(10, 5, 6); fit(); controls.update(); };
+    controls?.addEventListener('change', change);
+    resetRef.current = controls ? () => { camera.position.copy(defaultView); fit(); controls.update(); } : null;
     const key = (event: KeyboardEvent) => {
-      if (!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home'].includes(event.key)) return;
+      if (!controls || !['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home'].includes(event.key)) return;
       event.preventDefault();
       if (event.key === 'Home') { resetRef.current?.(); return; }
       const spherical = new THREE.Spherical().setFromVector3(camera.position);
@@ -138,7 +142,7 @@ export const ShipPreview: React.FC<ShipPreviewProps> = ({ skinColor, accentColor
       spherical.phi = THREE.MathUtils.clamp(spherical.phi + (event.key === 'ArrowUp' ? -.1 : event.key === 'ArrowDown' ? .1 : 0), .25, Math.PI - .25);
       camera.position.setFromSpherical(spherical); fit(); controls.update();
     };
-    element.addEventListener('keydown', key);
+    if (controls) element.addEventListener('keydown', key);
     const resize = new ResizeObserver(fit);
     resize.observe(element);
     const observer = new IntersectionObserver(entries => { visible = entries[0].isIntersecting; sync(); });
@@ -151,17 +155,26 @@ export const ShipPreview: React.FC<ShipPreviewProps> = ({ skinColor, accentColor
     pose(0);
     return () => {
       disposed = true; cancelAnimationFrame(frame); syncRef.current = null;
-      resetRef.current = null; controls.removeEventListener('change', change); controls.dispose(); element.removeEventListener('keydown', key);
+      resetRef.current = null;
+      if (controls) { controls.removeEventListener('change', change); controls.dispose(); element.removeEventListener('keydown', key); }
       resize.disconnect(); observer.disconnect(); media.removeEventListener('change', motionChange);
       document.removeEventListener('visibilitychange', sync);
       renderer.domElement.removeEventListener('webglcontextlost', contextLost);
       ship.dispose(); lighting.dispose(); dustGeometry.dispose(); dustMaterial.dispose();
       renderer.dispose(); renderer.forceContextLoss(); renderer.domElement.remove();
     };
-  }, [skinColor, accentColor, world]);
+  }, [skinColor, accentColor, world, minimal]);
 
   return <div id="ship-preview-wrapper" className={minimal ? 'ship-preview--hero' : undefined}>
-    <div id="ship-preview-canvas" ref={host} tabIndex={minimal ? -1 : 0} style={{ background: minimal ? 'transparent' : atmosphereBackground(world) }} role="group" aria-label="Scout preview. Drag or use arrow keys to rotate; Home resets the view." />
+    <div
+      id="ship-preview-canvas"
+      ref={host}
+      tabIndex={minimal ? -1 : 0}
+      style={{ background: minimal ? 'transparent' : atmosphereBackground(world) }}
+      role={minimal ? undefined : 'group'}
+      aria-hidden={minimal || undefined}
+      aria-label={minimal ? undefined : 'Scout preview. Drag or use arrow keys to rotate; Home resets the view.'}
+    />
     {!minimal && !failed && <button className="preview-reset" type="button" onClick={() => resetRef.current?.()}>Reset view</button>}
     {failed ? <div className="ship-preview-static" role="img" aria-label="Static scout silhouette">
       <svg viewBox="0 0 240 100" aria-hidden="true"><path fill={skinColor} d="m120 8 10 39 96 12-1 10-95-5-2 24h-16l-2-24-95 5-1-10 96-12Z"/><path fill={accentColor} d="M45 57h36v4H45zm114 0h36v4h-36z"/></svg>

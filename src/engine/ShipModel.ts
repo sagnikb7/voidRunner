@@ -139,7 +139,10 @@ export class ShipModel {
 
     ship.scale.setScalar(SHIP_SCALE);
     ship.traverse(child => {
-      if (child instanceof THREE.Mesh) child.castShadow = true;
+      if (child instanceof THREE.Mesh) {
+        child.castShadow = true;
+        child.receiveShadow = true;
+      }
     });
 
     return ship;
@@ -562,10 +565,10 @@ export class ShipModel {
       hull: new THREE.MeshPhysicalMaterial({
         color: hullColor,
         flatShading: true,
-        roughness: isDarkMetallic ? 0.34 : 0.42,
+        roughness: isDarkMetallic ? 0.38 : 0.48,
         metalness: isDarkMetallic ? 0.44 : 0.16,
-        clearcoat: isDarkMetallic ? 0.42 : 0.28,
-        clearcoatRoughness: isDarkMetallic ? 0.24 : 0.32,
+        clearcoat: isDarkMetallic ? 0.38 : 0.22,
+        clearcoatRoughness: isDarkMetallic ? 0.32 : 0.48,
       }),
       accent: new THREE.MeshPhysicalMaterial({
         color: accentColor,
