@@ -40,8 +40,15 @@ export class TerrainManager {
   // Active chunks keyed by "cx,cz" string
   private chunks: Map<string, THREE.Group> = new Map();
 
-  // Shared material; surface vertex colors come from the world profile.
+  // Shared material & rock GPU assets reused across all streamed chunks.
   private terrainMaterial: THREE.MeshStandardMaterial;
+  private rockGeometry: THREE.DodecahedronGeometry;
+  private rockMaterial: THREE.MeshStandardMaterial;
+  private readonly rockTransform = new THREE.Object3D();
+  private readonly rockTint = new THREE.Color();
+  private lastChunkX = Number.NaN;
+  private lastChunkZ = Number.NaN;
+  private hasPendingChunks = true;
 
   // Crater storage per chunk (deterministic, so re-creating a chunk is consistent)
   private craters: Map<string, Crater[]> = new Map();
@@ -67,6 +74,8 @@ export class TerrainManager {
       roughness: CONFIG.terrain.material.roughness,
       metalness: CONFIG.terrain.material.metalness,
     });
+    this.rockGeometry = new THREE.DodecahedronGeometry(1, 0);
+    this.rockMaterial = new THREE.MeshStandardMaterial({ color: this.world.terrain.colors[1], flatShading: true, roughness: 0.95 });
   }
 
   // ── Public API ───────────────────────────────────────────────────────────
@@ -80,8 +89,8 @@ export class TerrainManager {
    * @param _distance - Legacy caller compatibility; regions use position, not distance.
    */
   public update(playerPos: THREE.Vector3, scene: THREE.Scene, _distance?: number) {
-    this.loadChunksAroundPlayer(playerPos, scene);
     this.unloadDistantChunks(playerPos, scene);
+    this.loadChunksAroundPlayer(playerPos, scene);
     this.advanceBiomeTransition(playerPos);
     // Height queries may precede rendering. Bound their deterministic cache too.
     if (this.craters.size > 256) this.craters.clear();
@@ -160,6 +169,8 @@ export class TerrainManager {
     const px = Math.floor((playerPos.x + chunkSize / 2) / chunkSize);
     const pz = Math.floor((playerPos.z + chunkSize / 2) / chunkSize);
 
+    if (px === this.lastChunkX && pz === this.lastChunkZ && !this.hasPendingChunks) return;
+
     const pending: [number, number][] = [];
     for (let x = px - renderDist; x <= px + renderDist; x++) {
       for (let z = pz - renderDist; z <= pz + renderDist; z++) {
@@ -169,9 +180,17 @@ export class TerrainManager {
         }
       }
     }
+    this.lastChunkX = px;
+    this.lastChunkZ = pz;
+    if (pending.length === 0) {
+      this.hasPendingChunks = false;
+      return;
+    }
     pending.sort((a, b) => ((a[0] - px) ** 2 + (a[1] - pz) ** 2) - ((b[0] - px) ** 2 + (b[1] - pz) ** 2));
     const budget = this.chunks.size === 0 ? 9 : CONFIG.terrain.chunksPerFrame;
-    for (const [x, z] of pending.slice(0, budget)) this.chunks.set(`${x},${z}`, this.buildChunk(x, z, scene));
+    const toBuild = pending.slice(0, budget);
+    for (const [x, z] of toBuild) this.chunks.set(`${x},${z}`, this.buildChunk(x, z, scene));
+    this.hasPendingChunks = pending.length > toBuild.length;
   }
 
   /** Remove chunks that have moved outside the render distance. */
@@ -179,6 +198,7 @@ export class TerrainManager {
     const { chunkSize, renderDist } = CONFIG.terrain;
     const px = Math.floor((playerPos.x + chunkSize / 2) / chunkSize);
     const pz = Math.floor((playerPos.z + chunkSize / 2) / chunkSize);
+    if (px === this.lastChunkX && pz === this.lastChunkZ) return;
 
     for (const [key, group] of this.chunks) {
       const [cx, cz] = key.split(',').map(Number);
@@ -186,10 +206,8 @@ export class TerrainManager {
         scene.remove(group);
         group.traverse((obj) => {
           if (obj instanceof THREE.Mesh) {
-            obj.geometry.dispose();
-            // Skip the shared terrain surface material — it lives across all chunks.
-            // Only dispose per-rock materials (unique per instance).
-            if (obj.material !== this.terrainMaterial) {
+            if (obj.geometry !== this.rockGeometry) obj.geometry.dispose();
+            if (obj.material !== this.terrainMaterial && obj.material !== this.rockMaterial) {
               if (Array.isArray(obj.material)) {
                 obj.material.forEach((m) => m.dispose());
               } else {
@@ -214,9 +232,8 @@ export class TerrainManager {
       scene.remove(group);
       group.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
-          obj.geometry.dispose();
-          // Shared surface material is disposed once below — skip per-chunk.
-          if (obj.material !== this.terrainMaterial) {
+          if (obj.geometry !== this.rockGeometry) obj.geometry.dispose();
+          if (obj.material !== this.terrainMaterial && obj.material !== this.rockMaterial) {
             const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
             mats.forEach((m) => m.dispose());
           }
@@ -224,6 +241,8 @@ export class TerrainManager {
       });
     }
     this.terrainMaterial.dispose();
+    this.rockGeometry.dispose();
+    this.rockMaterial.dispose();
     this.chunks.clear();
     this.craters.clear();
     this.heightCache.clear();
@@ -305,11 +324,9 @@ export class TerrainManager {
     const { rocks } = CONFIG.terrain;
     const random = randomStream(this.seed ^ (cx * 73856093) ^ (cz * 19349663));
     const count = 12 + Math.floor(random() * 16);
-    const geometry = new THREE.DodecahedronGeometry(1, 0);
-    const material = new THREE.MeshStandardMaterial({ color: this.world.terrain.colors[1], flatShading: true, roughness: 0.95 });
-    const instances = new THREE.InstancedMesh(geometry, material, count);
-    const transform = new THREE.Object3D();
-    const tint = new THREE.Color();
+    const instances = new THREE.InstancedMesh(this.rockGeometry, this.rockMaterial, count);
+    const transform = this.rockTransform;
+    const tint = this.rockTint;
     for (let i = 0; i < count; i++) {
       const x = (random() - 0.5) * chunkSize * rocks.clusterSpread;
       const z = (random() - 0.5) * chunkSize * rocks.clusterSpread;

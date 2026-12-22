@@ -1,6 +1,6 @@
-# Garuda Aerospace · Flight Operations
+# VoidRunner
 
-The interface is branded Garuda Aerospace as a simulation concept; the existing project/package identifiers and saved pilot data remain unchanged.
+Low-altitude procedural 3D flight simulation built with React 18, TypeScript, Three.js, and Vite. Pilot the Scout / 01 across seeded desert, ice, volcanic, and mineral worlds.
 
 New destinations deliberately cycle contrasting times of day (including night), with polar-blue, amethyst, copper and jade sky palettes. Plasma recharges are ground-pad plasma towers: fly through their beams for a proximity-scaled top-up. The gameplay chase camera is farther back; fixed-step render interpolation and corrected speed particles reduce visual jitter, with boost shake disabled by default.
 

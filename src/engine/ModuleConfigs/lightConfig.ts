@@ -14,7 +14,7 @@ const lightConfig = {
     position:      [-280, 110, 400] as [number, number, number], // Matches the visible dusk sun.
     color:         0xffd4ac,
     intensity:     1.65,
-    shadowMapSize: 2048,      // shadow texture resolution (higher = crisper, slower)
+    shadowMapSize: 1024,      // shadow texture resolution (4x faster fillrate than 2048)
     shadowBounds:  200,       // shadow camera frustum size
     shadowNear:    0.5,
     shadowFar:     850,

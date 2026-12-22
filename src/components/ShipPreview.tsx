@@ -8,10 +8,10 @@ import { LightingManager } from '../engine/LightingManager';
 import { WorldProfile } from '../engine/WorldProfile';
 import { CONFIG } from '../engine/constants';
 
-interface ShipPreviewProps { skinColor: string; accentColor: string; world: WorldProfile; width?: number; height?: number; }
+interface ShipPreviewProps { skinColor: string; accentColor: string; world: WorldProfile; width?: number; height?: number; minimal?: boolean; }
 
 /** Fixed-camera flight study using the same aircraft as the flight controller. */
-export const ShipPreview: React.FC<ShipPreviewProps> = ({ skinColor, accentColor, world }) => {
+export const ShipPreview: React.FC<ShipPreviewProps> = ({ skinColor, accentColor, world, minimal = false }) => {
   const host = useRef<HTMLDivElement>(null);
   const pausedRef = useRef(false);
   const syncRef = useRef<(() => void) | null>(null);
@@ -27,6 +27,7 @@ export const ShipPreview: React.FC<ShipPreviewProps> = ({ skinColor, accentColor
     let renderer: THREE.WebGLRenderer;
     try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }); }
     catch { setFailed(true); return; }
+    renderer.setClearColor(0x000000, 0);
     renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.15;
@@ -119,6 +120,7 @@ export const ShipPreview: React.FC<ShipPreviewProps> = ({ skinColor, accentColor
       const vertical = Math.tan(halfFov), horizontal = vertical * camera.aspect;
       let distance = 0;
       for (const p of fitPoints) distance = Math.max(distance, p.dot(view) + 1.1 + Math.max((Math.abs(p.dot(cameraRight)) + 1) * 1.18 / horizontal, (Math.abs(p.dot(cameraUp)) + .6) * 1.3 / vertical));
+      if (minimal) distance *= 0.74;
       camera.position.copy(view).multiplyScalar(distance);
       camera.lookAt(0, 0, 0); camera.updateProjectionMatrix();
       renderer.setSize(w, h, false); sync();
@@ -158,13 +160,13 @@ export const ShipPreview: React.FC<ShipPreviewProps> = ({ skinColor, accentColor
     };
   }, [skinColor, accentColor, world]);
 
-  return <div id="ship-preview-wrapper">
-    <div id="ship-preview-canvas" ref={host} tabIndex={0} style={{ background: atmosphereBackground(world) }} role="group" aria-label="Scout preview. Drag or use arrow keys to rotate; Home resets the view." />
-    {!failed && <button className="preview-reset" type="button" onClick={() => resetRef.current?.()}>Reset view</button>}
+  return <div id="ship-preview-wrapper" className={minimal ? 'ship-preview--hero' : undefined}>
+    <div id="ship-preview-canvas" ref={host} tabIndex={minimal ? -1 : 0} style={{ background: minimal ? 'transparent' : atmosphereBackground(world) }} role="group" aria-label="Scout preview. Drag or use arrow keys to rotate; Home resets the view." />
+    {!minimal && !failed && <button className="preview-reset" type="button" onClick={() => resetRef.current?.()}>Reset view</button>}
     {failed ? <div className="ship-preview-static" role="img" aria-label="Static scout silhouette">
       <svg viewBox="0 0 240 100" aria-hidden="true"><path fill={skinColor} d="m120 8 10 39 96 12-1 10-95-5-2 24h-16l-2-24-95 5-1-10 96-12Z"/><path fill={accentColor} d="M45 57h36v4H45zm114 0h36v4h-36z"/></svg>
       <span>Static preview · Flight study unavailable</span>
-    </div> : <button type="button" className="preview-motion" disabled={reduced} aria-pressed={paused || reduced} onClick={() => {
+    </div> : !minimal && <button type="button" className="preview-motion" disabled={reduced} aria-pressed={paused || reduced} onClick={() => {
       pausedRef.current = !paused; setPaused(!paused); syncRef.current?.();
     }}>{reduced ? 'Reduced motion' : paused ? 'Resume motion' : 'Pause motion'}</button>}
   </div>;

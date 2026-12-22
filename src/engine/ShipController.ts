@@ -14,6 +14,8 @@ export class ShipController {
   // Motion tracking for effects
   private lastSpeed: number = CONFIG.speed.cruise;
   private lastPitch: number = 0;
+  private thrusterLeft: number = CONFIG.shipGlow.idleBase;
+  private thrusterRight: number = CONFIG.shipGlow.idleBase;
   public motionIntensity: number = 0;
   public isThrusting = false;
 
@@ -38,7 +40,7 @@ export class ShipController {
   private onKeyDown = (e: KeyboardEvent) => {
     if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
     const key = e.key.toLowerCase();
-    if (key === 'shift' && !this.keys.shift) this.boostSound.start();
+    if (key === 'shift' && !e.repeat && !this.keys.shift) this.boostSound.start();
     this.keys[key] = true;
   };
   private onKeyUp = (e: KeyboardEvent) => {
@@ -85,18 +87,18 @@ export class ShipController {
     const idleGlow = shipGlow.idleBase + Math.sin(Date.now() * shipGlow.idleFrequency) * shipGlow.idleAmplitude;
     const baseGlow  = isThrusting ? shipGlow.thrustTarget : idleGlow;
     const lerpRate = 1 - Math.pow(1 - (isThrusting ? shipGlow.thrustLerp : shipGlow.fadeLerp), dtScale);
-    this.shipModel.setControlSurfaces(pIn, rIn, dtScale);
+    const braking = !!this.keys[' '];
+    this.shipModel.setControlSurfaces(pIn, rIn, dtScale, braking, yIn);
 
     // yIn > 0 (Q = yaw left)  → right thruster brightens, left dims
     // yIn < 0 (E = yaw right) → left thruster brightens, right dims
     const leftTarget  = THREE.MathUtils.clamp(baseGlow + yIn * shipGlow.yawGlowDelta, 0, shipGlow.thrustTarget);
     const rightTarget = THREE.MathUtils.clamp(baseGlow - yIn * shipGlow.yawGlowDelta, 0, shipGlow.thrustTarget);
 
-    this.shipModel.setThrusterGlow(
-      THREE.MathUtils.lerp(this.shipModel.glowMaterialLeft.emissiveIntensity,  leftTarget,  lerpRate),
-      THREE.MathUtils.lerp(this.shipModel.glowMaterialRight.emissiveIntensity, rightTarget, lerpRate),
-      isThrusting,
-    );
+    // Track unscaled logical thrust separately so display emissive scaling can never feed back.
+    this.thrusterLeft  = THREE.MathUtils.lerp(this.thrusterLeft,  leftTarget,  lerpRate);
+    this.thrusterRight = THREE.MathUtils.lerp(this.thrusterRight, rightTarget, lerpRate);
+    this.shipModel.setThrusterGlow(this.thrusterLeft, this.thrusterRight, isThrusting);
 
     // Speed Logic
     const forward = this._forward.set(0, 0, 1).applyQuaternion(this.group.quaternion);

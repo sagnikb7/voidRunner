@@ -12,15 +12,18 @@ export class CrashEffect {
   private readonly smokeMaterial = new THREE.MeshBasicMaterial({ color: 0x5c6670, transparent: true, opacity: .3, depthWrite: false });
   private readonly smokeGeometry = new THREE.IcosahedronGeometry(.46, 0);
   private readonly smoke = new THREE.InstancedMesh(this.smokeGeometry, this.smokeMaterial, 7);
-  private readonly coreMaterial = new THREE.MeshBasicMaterial({ color: 0xffa44d, transparent: true, opacity: 1, depthWrite: false, blending: THREE.AdditiveBlending });
-  private readonly core = new THREE.Mesh(new THREE.IcosahedronGeometry(.72, 1), this.coreMaterial);
-  private readonly flash = new THREE.PointLight(0xffc27e, 0, 26, 2);
+  private readonly coreMaterial = new THREE.MeshBasicMaterial({ color: 0xffe4b8, transparent: true, opacity: 1, depthWrite: false, blending: THREE.AdditiveBlending });
+  private readonly core = new THREE.Mesh(new THREE.IcosahedronGeometry(.78, 1), this.coreMaterial);
+  private readonly shockMaterial = new THREE.MeshBasicMaterial({ color: 0xffc882, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
+  private readonly shockRing = new THREE.Mesh(new THREE.RingGeometry(0.65, 1.0, 24), this.shockMaterial);
+  private readonly flash = new THREE.PointLight(0xffc27e, 0, 34, 2);
   private readonly dummy = new THREE.Object3D();
 
   constructor(position: THREE.Vector3, heading: THREE.Quaternion) {
     this.group.position.copy(position);
     this.group.quaternion.copy(heading);
-    this.group.add(this.debris, this.sparks, this.smoke, this.core, this.flash);
+    this.shockRing.rotation.x = -Math.PI / 2;
+    this.group.add(this.debris, this.sparks, this.smoke, this.core, this.flash, this.shockRing);
     for (const mesh of [this.debris, this.sparks, this.smoke]) mesh.frustumCulled = false;
     this.update(0, false);
   }
@@ -29,12 +32,17 @@ export class CrashEffect {
     const t = Math.max(0, time);
     const motion = reducedMotion ? .4 : 1;
     const burst = 1 - Math.exp(-t * 11 * motion);
-    this.flash.intensity = reducedMotion ? 0 : 18 * Math.exp(-t * 17);
-    this.coreMaterial.opacity = Math.max(0, 1 - t / .42);
-    this.core.scale.setScalar(.18 + burst * 2.1);
+    const shockT = Math.min(1, t / 0.55);
+    this.flash.intensity = reducedMotion ? 0 : 22 * Math.exp(-t * 14);
+    this.coreMaterial.opacity = Math.max(0, 1 - t / .48);
+    // Shift fireball color smoothly from white-hot core to deep ember orange.
+    this.coreMaterial.color.setHex(t < 0.08 ? 0xfff3dd : t < 0.22 ? 0xffae4a : 0xbf4b1e);
+    this.core.scale.setScalar(.22 + burst * 2.8);
+    this.shockRing.scale.setScalar(0.5 + shockT * 9.5 * motion);
+    this.shockMaterial.opacity = reducedMotion ? 0 : Math.pow(1 - shockT, 1.8) * 0.85;
     this.sparkMaterial.opacity = Math.max(0, 1 - t / .9);
     this.debrisMaterial.opacity = Math.max(0, 1 - t / 1.15);
-    this.smokeMaterial.opacity = Math.max(0, .28 - t * .22);
+    this.smokeMaterial.opacity = Math.max(0, .34 - t * .24);
 
     for (let i = 0; i < this.debris.count; i++) {
       const angle = i * 2.39996;
@@ -84,6 +92,8 @@ export class CrashEffect {
     this.smokeMaterial.dispose();
     this.core.geometry.dispose();
     this.coreMaterial.dispose();
+    this.shockRing.geometry.dispose();
+    this.shockMaterial.dispose();
     this.debris.dispose();
     this.sparks.dispose();
     this.smoke.dispose();

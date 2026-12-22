@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Compass, Plane, BookOpen, ArrowUpRight, Shuffle, User, Route, Coins, Gauge, Mountain, Timer, Zap, FileText, RotateCcw } from 'lucide-react';
-import { FlightRecord } from './engine/FlightRecord';
+import { Compass, Plane, BookOpen, ArrowUpRight, Shuffle, Route, Coins, Gauge, Mountain, Timer, Zap, FileText, RotateCcw } from 'lucide-react';
+import { FlightRecord, TelemetrySample } from './engine/FlightRecord';
+import { FlightReportCharts, getOutcomeMeta } from './components/FlightReportCharts';
 import { FlightHUD, FlightRadio, FlightWarning } from './components/FlightHUD';
 import { FlightEffects, EffectsControl, EffectsLevel, effectsGain } from './components/FlightEffects';
 import { GameEngine, GameStats } from './engine/GameEngine';
-import { PersistenceService, UserData } from './engine/PersistenceService';
+import { PersistenceService, UserData, generatePilotCrest } from './engine/PersistenceService';
+import { PilotCrest } from './components/PilotCrest';
 import { ShipPreview } from './components/ShipPreview';
 import { Brand, Button, Controls, Metric, Modal, PreviewBoundary, WorldArt } from './components/Interface';
 import { MusicManager, RADIO_TRACKS } from './engine/MusicManager';
@@ -13,18 +15,21 @@ import { CONFIG } from './engine/constants';
 import { createWorld, discoverWorld, parseWorldCode } from './engine/WorldProfile';
 
 const LIVERIES = [
-  { name: 'Ceramic', skin: '#c3ced8', accentColor: '#d79a64' },
-  { name: 'Basalt', skin: '#454e56', accentColor: '#b3c1bb' },
-  { name: 'Fieldwork', skin: '#66786a', accentColor: '#d5c5a5' },
-  { name: 'Oxide', skin: '#9b6957', accentColor: '#d5d0c5' },
+  { name: 'Ceramic',   skin: '#dce4ec', accentColor: '#e07a3d' },
+  { name: 'Basalt',    skin: '#2f3842', accentColor: '#8cd3c7' },
+  { name: 'Valkyrie',  skin: '#2a3d56', accentColor: '#d9483b' },
+  { name: 'Fieldwork', skin: '#576f5c', accentColor: '#e2be76' },
+  { name: 'Oxide',     skin: '#a14f3b', accentColor: '#e8e0cf' },
+  { name: 'Solaris',   skin: '#3d4550', accentColor: '#e6b43c' },
 ];
-const INITIAL: GameStats = { health: 100, maxHealth: 100, fuel: 100, maxFuel: 100, points: 0, speed: 0, alt: 0, dist: 0, warning: '', isCrashing: false, statusMessage: '', clearance: 0, boosting: false };
-type Screen = 'mission' | 'hangar' | 'playing' | 'result';
+const INITIAL: GameStats = { health: 100, maxHealth: 100, fuel: 100, maxFuel: 100, points: 0, speed: 0, alt: 0, dist: 0, warning: '', isCrashing: false, statusMessage: '', clearance: 0, boosting: false, tower: null };
+type Screen = 'mission' | 'hangar' | 'playing' | 'result' | 'onboarding';
 const number = (n: number) => Math.floor(n).toLocaleString();
 
 export default function App() {
   const [user, setUser] = useState<UserData | null>(() => PersistenceService.getCurrentUser());
   const [callsign, setCallsign] = useState('');
+  const [callsignError, setCallsignError] = useState('');
   const [screen, setScreen] = useState<Screen>('mission');
   const [world, setWorld] = useState(() => createWorld(CONFIG.terrain.seed ?? undefined));
   const [code, setCode] = useState(world.code);
@@ -47,6 +52,7 @@ export default function App() {
   const [reason, setReason] = useState('');
   const [earned, setEarned] = useState(0);
   const [record, setRecord] = useState(() => new FlightRecord().snapshot());
+  const [telemetry, setTelemetry] = useState<TelemetrySample[]>([]);
   const container = useRef<HTMLDivElement>(null);
   const reticle = useRef<HTMLDivElement>(null);
   const engine = useRef<GameEngine | null>(null);
@@ -99,6 +105,7 @@ export default function App() {
         const updated = { ...user, totalPoints: user.totalPoints + credits };
         PersistenceService.saveUser(updated); setUser(updated);
         setRecord(game.flightRecord.snapshot());
+        setTelemetry(game.flightRecord.telemetry());
         setEarned(credits); setReason(message); setScreen('result'); pause(false);
       };
       game.onGameOver = message => finish.current(message);
@@ -127,21 +134,59 @@ export default function App() {
   if (!user) return <div className="login-layout">
     <section className="login-story">
       <Brand />
+      <div className="login-ship" aria-hidden="true">
+        <PreviewBoundary>
+          <ShipPreview skinColor={LIVERIES[0].skin} accentColor={LIVERIES[0].accentColor} world={world} minimal />
+        </PreviewBoundary>
+      </div>
       <div>
         <h1>Beyond<br />known airspace.</h1>
         <p className="lead">One craft. Uncharted terrain.<br />Find your line across a new world.</p>
       </div>
-      <div className="login-orbit" aria-hidden="true" />
     </section>
     <main className="login-entry">
-      <form key="pilot-entry" className="entry-form panel" autoComplete="off" onSubmit={e => { e.preventDefault(); if (callsign.trim()) { setUser(PersistenceService.login(callsign.trim())); setScreen('mission'); } }}>
+      <form
+        key="pilot-entry"
+        className="entry-form panel"
+        autoComplete="off"
+        onSubmit={e => {
+          e.preventDefault();
+          const cleaned = callsign.trim();
+          if (!/^[A-Za-z0-9]{1,20}$/.test(cleaned)) {
+            setCallsignError('Letters and numbers only — no spaces.');
+            return;
+          }
+          const isNew = !PersistenceService.exists(cleaned);
+          const profile = PersistenceService.login(cleaned);
+          setUser(profile);
+          setCallsignError('');
+          setScreen(isNew ? 'onboarding' : 'mission');
+        }}
+      >
         <h2>Your callsign</h2>
         <p className="muted">Choose a pilot name to start or resume.</p>
-        <label htmlFor="callsign">Callsign</label>
-        <input id="callsign" name="pilot-callsign" type="text" autoComplete="off" spellCheck={false} maxLength={24} required value={callsign} onChange={e => setCallsign(e.target.value)} placeholder="Your pilot name" />
-        <Button variant="primary" type="submit" disabled={!callsign.trim()}>Continue <span aria-hidden="true">↗</span>
+        <input
+          id="callsign"
+          name="pilot-callsign"
+          aria-label="Callsign"
+          type="text"
+          autoComplete="off"
+          spellCheck={false}
+          maxLength={20}
+          pattern="[A-Za-z0-9]+"
+          required
+          value={callsign}
+          aria-invalid={!!callsignError}
+          onChange={e => {
+            const next = e.target.value.replace(/[^A-Za-z0-9]/g, '');
+            setCallsign(next);
+            if (callsignError) setCallsignError('');
+          }}
+          placeholder="Callsign (letters & numbers)"
+        />
+        {callsignError && <p className="field-error" role="alert">{callsignError}</p>}
+        <Button variant="primary" type="submit" disabled={!/^[A-Za-z0-9]+$/.test(callsign)}>Continue <span aria-hidden="true">↗</span>
         </Button>
-        <p className="fineprint">No account needed. Progress is saved in this browser.</p>
       </form>
     </main>
   </div>;
@@ -150,8 +195,25 @@ export default function App() {
   const cost = CONFIG.upgrades.costs[level + 1];
   const saving = (n: number) => Math.round(n * CONFIG.fuel.upgradeEfficiency * 100);
   const activeLivery = LIVERIES.find(p => p.skin === user.upgrades.skin && p.accentColor === user.upgrades.accentColor)?.name ?? 'Custom';
+  const activeCrest = user.crest ?? generatePilotCrest(user.username);
   return <>
-    {screen === 'playing' ? <main className="flight" data-boosting={stats.boosting && !stats.isCrashing} data-crashing={stats.isCrashing}>
+    {screen === 'onboarding' ? <main className="onboarding">
+      <div className="onboarding-card">
+        <div className="onboarding-crest">
+          <span className="onboarding-ring" aria-hidden="true" />
+          <PilotCrest crest={activeCrest} size={96} className="pilot-crest--hero" />
+        </div>
+        <span className="onboarding-kicker">Scout / 01 · Commissioned</span>
+        <h1>{user.username}</h1>
+        <p className="onboarding-brief">
+          Welcome to VoidRunner Flight Division. Run low-altitude recon across uncharted worlds,
+          weave between plasma towers to hold your reserve, and bank credits to tune drive efficiency.
+        </p>
+        <div className="onboarding-actions">
+          <Button variant="primary" onClick={() => setScreen('mission')}>Enter flight deck <span aria-hidden="true">↗</span></Button>
+        </div>
+      </div>
+    </main> : screen === 'playing' ? <main className="flight" data-boosting={stats.boosting && !stats.isCrashing} data-crashing={stats.isCrashing}>
       <div className="flight-canvas" ref={container} />
       <div className="flight-vignette" />
       <FlightEffects stats={stats} level={effects} />
@@ -182,7 +244,8 @@ export default function App() {
           <Button variant="quiet" aria-current={screen === 'hangar' ? 'page' : undefined} onClick={() => { setScreen('hangar'); setNotice(''); }}><Plane aria-hidden="true" />Hangar</Button>
         </nav>
         <div className="pilot">
-          <span><span className="pilot-name"><User size={14} strokeWidth={1.6} aria-hidden="true" />{user.username}</span><small>{number(user.totalPoints)} credits</small>
+          <PilotCrest crest={activeCrest} size={34} />
+          <span><span className="pilot-name">{user.username}</span><small>{number(user.totalPoints)} credits</small>
           </span>
           <Button variant="quiet" onClick={logout}>Switch pilot</Button>
         </div>
@@ -264,7 +327,10 @@ export default function App() {
             </section>
           </aside>
         </div>}
-        {screen === 'result' && <section className="panel report">
+        {screen === 'result' && (() => {
+          const outcome = getOutcomeMeta(reason);
+          const OutcomeIcon = outcome.Icon;
+          return <section className="panel report">
           <div className="report-visual">
             <WorldArt world={world} />
             <div className="panel-body">
@@ -274,7 +340,14 @@ export default function App() {
           </div>
           <div className="report-content">
             <div className="report-kicker"><FileText size={15} aria-hidden="true" /><span>Flight debrief</span></div>
-            <h2>{reason === 'Flight ended by pilot' ? 'Flight ended' : reason.toLowerCase().replace(/^./, s => s.toUpperCase())}</h2>
+            <div className="report-outcome" data-tone={outcome.tone}>
+              <span className="report-outcome__icon" aria-hidden="true"><OutcomeIcon size={20} /></span>
+              <div>
+                <span className="report-outcome__label">{outcome.label}</span>
+                <h2>{outcome.title}</h2>
+              </div>
+            </div>
+            <FlightReportCharts samples={telemetry} peakSpeed={record.peakSpeed} highestAltitude={record.highestAltitude} />
             <div className="report-metrics">
               <div className="report-stat"><Route aria-hidden="true" /><Metric label="Distance covered" value={(record.distance / 1000).toFixed(2)} unit="km" /></div>
               <div className="report-stat report-stat--reward"><Coins aria-hidden="true" /><Metric label="Credits banked" value={'+' + number(earned)} /></div>
@@ -288,7 +361,8 @@ export default function App() {
               <Button onClick={() => { nextWorld(); setScreen('mission'); }}><Compass aria-hidden="true" />Explore a new world</Button>
             </div>
           </div>
-        </section>}
+        </section>;
+        })()}
       </main>
     </div>}
     {manual && <Modal title="Flight manual" onClose={() => setManual(false)}>

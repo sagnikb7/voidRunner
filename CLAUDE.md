@@ -2,11 +2,11 @@
 
 Flight rendering temporarily applies interpolated ship transforms only during the render pass and restores physics transforms in a finally block. Collision/recharge/scoring must continue reading simulation state. New-destination selection uses discoverWorld; explicit codes and retries use createWorld. Plasma uses original ground-pad towers with one-shot swept beam collection and terrain-aware site scoring; see ALGORITHMS.md.
 
-Guidance for coding agents and contributors working in this repository. Current behavior is described in [GAMEMECHANICS.md](GAMEMECHANICS.md); visual rules in [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md); planned work in [TODO.md](TODO.md).
+Guidance for coding agents and contributors working in this repository. Current behavior is described in [GAMEMECHANICS.md](GAMEMECHANICS.md); engineering/game-feel invariants and regression rules in [GAME_RULES.md](GAME_RULES.md); visual rules in [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md); planned work in [TODO.md](TODO.md).
 
 ## Project overview
 
-Void Runner is a React 18 / TypeScript / Three.js flight game built with Vite. It uses a procedural low-poly aircraft and streamed heightfield terrain. WorldProfile coordinates seeded desert, ice, volcanic and mineral destinations. Combat is a future direction, not an implemented feature.
+VoidRunner is a React 18 / TypeScript / Three.js flight game built with Vite. It uses a procedural low-poly aircraft and streamed heightfield terrain. WorldProfile coordinates seeded desert, ice, volcanic and mineral destinations. Combat is a future direction, not an implemented feature.
 
 ## Commands
 
@@ -15,6 +15,7 @@ The checked-in dependency lock is `pnpm-lock.yaml` (format 9). Prefer `pnpm inst
 - `npm run dev` — Vite development server; use the port printed by Vite.
 - `npm test` — Node-based engine regression tests through `scripts/test.mjs`.
 - `npm run build` — TypeScript check and production bundle in `dist/`.
+- `npm run verify` — Full AI-native harness check (`npm test && npm run build && git diff --check`).
 - `npm run preview` — serve the production bundle locally.
 
 The same scripts work with pnpm. The tests use modern Node APIs, including `toReversed`; use a modern Node release compatible with your package manager. No browser automation suite is included in `npm test`.

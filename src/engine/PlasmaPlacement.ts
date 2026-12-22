@@ -1,8 +1,19 @@
 import * as THREE from 'three';
 import { CONFIG } from './constants';
 
-/** Bounded candidate search; sampled approach feasibility, not a full flight-path solver. */
-export function choosePlasmaSite(position: THREE.Vector3, orientation: THREE.Quaternion, fuelPercent: number, speed: number, distance: number, difficulty: number, groundAt: (x: number, z: number) => number, random = Math.random, constrainX?: (x: number, z: number) => number) {
+/** Bounded candidate search; weaves towers laterally while checking approach feasibility. */
+export function choosePlasmaSite(
+  position: THREE.Vector3,
+  orientation: THREE.Quaternion,
+  fuelPercent: number,
+  speed: number,
+  distance: number,
+  difficulty: number,
+  groundAt: (x: number, z: number) => number,
+  random = Math.random,
+  constrainX?: (x: number, z: number) => number,
+  preferredSide?: -1 | 1,
+) {
   const config = CONFIG.plasmaRecharger;
   const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(orientation);
   forward.y = 0;
@@ -11,12 +22,23 @@ export function choosePlasmaSite(position: THREE.Vector3, orientation: THREE.Qua
   const fuel = THREE.MathUtils.clamp(fuelPercent / 100, 0, 1);
   const reactionDistance = Math.max(config.spawning.minDistance, speed * config.spawning.reactionSeconds);
   let targetDistance = Math.min(config.spawning.maxSearchDistance, Math.max(distance, reactionDistance));
-  if (fuel < .2) targetDistance = Math.min(targetDistance, Math.max(120, speed * 2.5));
-  const angleLimit = config.maxAngleOffset * THREE.MathUtils.clamp(difficulty, 0, 1) * (.3 + .7 * fuel) / (1 + speed / 160);
-  const preferred = (random() * 2 - 1) * angleLimit;
+  const lowFuel = fuel < .25;
+  if (lowFuel) targetDistance = Math.min(targetDistance, Math.max(140, speed * 2.5));
+
+  // Relaxed speed damping keeps turns engaging even when boosting.
+  let angleLimit = config.maxAngleOffset * THREE.MathUtils.clamp(difficulty, 0, 1) * (0.45 + 0.55 * fuel) / (1 + speed / 320);
+  if (lowFuel) angleLimit = Math.min(angleLimit, 0.25);
+
+  const side = preferredSide ?? (random() < 0.5 ? -1 : 1);
+  const minFraction = difficulty > 0 && !lowFuel ? 0.35 : 0;
+  const preferred = angleLimit > 0.01 ? side * THREE.MathUtils.lerp(minFraction, 1, random()) * angleLimit : 0;
   const heading = Math.atan2(forward.x, forward.z);
   let best: { x: number; y: number; z: number; score: number; feasible: boolean } | undefined;
-  const angles = [...new Set([preferred, 0, -angleLimit * .5, angleLimit * .5, -angleLimit, angleLimit])];
+
+  // Prefer angled candidates before falling back to straight-ahead (0°).
+  const angles = difficulty > 0
+    ? [...new Set([preferred, -preferred, angleLimit * .5, -angleLimit * .5, angleLimit, -angleLimit, 0])]
+    : [0];
   for (const scale of [1, .8, 1.2]) for (const angle of angles) {
     let x = position.x + Math.sin(heading + angle) * targetDistance * scale;
     const z = position.z + Math.cos(heading + angle) * targetDistance * scale;

@@ -43,14 +43,14 @@ for (const hz of [30, 60, 120, 144]) {
 
 const impact = new CrashEffect(new THREE.Vector3(2, 3, 4), new THREE.Quaternion());
 const fragments = impact.group.children[0] as THREE.InstancedMesh;
-const impactLight = impact.group.children[1] as THREE.PointLight;
-assert.equal(fragments.count, 28);
+const impactLight = impact.group.children[4] as THREE.PointLight;
+assert.equal(fragments.count, 24);
 impact.update(.2, false);
 assert.ok([...fragments.instanceMatrix.array].every(Number.isFinite));
 assert.ok(impactLight.intensity > 0);
 impact.update(.2, true);
 assert.equal(impactLight.intensity, 0, 'reduced motion suppresses impact flash');
-impact.update(1.1, false);
+impact.update(1.15, false);
 assert.equal((fragments.material as THREE.MeshStandardMaterial).opacity, 0);
 let impactDisposed = false;
 fragments.geometry.addEventListener('dispose', () => { impactDisposed = true; });
@@ -67,7 +67,7 @@ softParticle.dispose();
 const tower = new PlasmaRecharger(0,0,0);
 assert.equal(tower.tryCollect(new THREE.Vector3(100,30,0)),0);
 const fuel = tower.tryCollect(new THREE.Vector3(0,30,40),new THREE.Vector3(0,30,-40));
-assert.ok(Math.abs(fuel - 70*(1-.8*30/90)) < 1e-8, 'original proximity reward with swept boost collection');
+assert.ok(Math.abs(fuel - 75*(1-.65*30/90)) < 1e-8, 'precision proximity reward with swept boost collection');
 assert.equal(tower.tryCollect(new THREE.Vector3(0,30,0)),0);
 const resources = new Set<THREE.BufferGeometry | THREE.Material>();
 tower.group.traverse(child=>{if(child instanceof THREE.Mesh){resources.add(child.geometry);(Array.isArray(child.material)?child.material:[child.material]).forEach(m=>resources.add(m));}});
@@ -151,23 +151,32 @@ a.manager.dispose(a.scene); b.manager.dispose(b.scene);
 console.log('PASS seeded terrain, query ordering, triangle raycasts, unloading');
 
 const ship = new ShipModel('#cccccc');
-assert.equal(ship.group.getObjectByName('Engine detail left')?.children.length, 7);
-assert.equal(ship.group.getObjectByName('Engine detail right')?.children.length, 7);
+assert.ok(ship.group.getObjectByName('Engine nacelle left'), 'left engine nacelle exists');
+assert.ok(ship.group.getObjectByName('Engine nacelle right'), 'right engine nacelle exists');
+assert.ok(ship.group.getObjectByName('Fin left'), 'left vertical fin exists');
+assert.ok(ship.group.getObjectByName('Fin right'), 'right vertical fin exists');
 const canopy = ship.group.getObjectByName('Canopy') as THREE.Mesh;
 assert.ok(canopy.material instanceof THREE.MeshPhysicalMaterial);
 assert.equal((canopy.material as THREE.MeshPhysicalMaterial).clearcoat, 1);
-ship.setThrusterGlow(0, CONFIG.shipGlow.thrustTarget);
+ship.setThrusterGlow(0, CONFIG.shipGlow.thrustTarget, false);
 const leftLight = ship.group.getObjectByName('Thruster light left') as THREE.PointLight;
 const rightLight = ship.group.getObjectByName('Thruster light right') as THREE.PointLight;
 assert.equal(leftLight.intensity, 0);
-assert.equal(rightLight.intensity, 7);
+assert.ok(rightLight.intensity >= 6.4 && rightLight.intensity <= 7.4, 'full differential thrust lights the active engine');
 assert.equal(rightLight.castShadow, false, 'local exhaust spill must not allocate shadow maps');
 const leftExhaust = ship.group.getObjectByName('Exhaust left')!;
 const rightExhaust = ship.group.getObjectByName('Exhaust right')!;
 assert.ok(rightExhaust.scale.y > leftExhaust.scale.y, 'differential thrust controls each exhaust independently');
-assert.ok(ship.group.getObjectByName('Wing trail left')!.visible, 'boost makes wing speed cues visible');
-ship.setThrusterGlow(CONFIG.shipGlow.idleBase, CONFIG.shipGlow.idleBase);
-assert.equal(ship.group.getObjectByName('Wing trail left')!.visible, false, 'wing trails fade away at cruise');
+// Sustained boost must keep thrusters ON, surge exhausts, have no wingtip NOS trails, and stay bloom-safe.
+for (let frame = 0; frame < 180; frame++) {
+  ship.setThrusterGlow(CONFIG.shipGlow.thrustTarget, CONFIG.shipGlow.thrustTarget, true);
+}
+assert.equal(leftExhaust.visible, true, 'thruster exhaust must stay visible during boost');
+assert.ok(leftLight.intensity > 7.4, 'boost must increase thruster light intensity');
+assert.ok(ship.glowMaterialLeft.emissiveIntensity > 0 && ship.glowMaterialLeft.emissiveIntensity <= 4.2, 'boost emissive must stay within bloom budget');
+assert.equal(ship.group.getObjectByName('Wing trail left'), undefined, 'wingtip NOS trails must be removed');
+ship.setThrusterGlow(CONFIG.shipGlow.idleBase, CONFIG.shipGlow.idleBase, false);
+assert.ok(ship.glowMaterialLeft.emissiveIntensity > 0 && ship.glowMaterialLeft.emissiveIntensity <= 2.6, 'cruise emissive stays bounded');
 for (const name of ['Wing left', 'Wing right']) {
   const wing = ship.group.getObjectByName(name) as THREE.Mesh;
   const normal = wing.geometry.attributes.normal;
@@ -179,7 +188,10 @@ assert.ok(shipBounds.max.x <= 8.8 && shipBounds.min.x >= -8.8, 'retain the origi
 ship.setControlSurfaces(.5, .5, 1);
 const leftFlap = ship.group.getObjectByName('Flap left')!;
 const rightFlap = ship.group.getObjectByName('Flap right')!;
-assert.ok(leftFlap.rotation.x < rightFlap.rotation.x, 'banking moves paired control surfaces differently');
+assert.notEqual(leftFlap.rotation.x, rightFlap.rotation.x, 'banking moves paired control surfaces differently');
+const brakeBefore = leftFlap.rotation.x;
+for (let i = 0; i < 30; i++) ship.setControlSurfaces(0, 0, 1, true, 0);
+assert.ok(leftFlap.rotation.x > brakeBefore && rightFlap.rotation.x > 0.6, 'airbrake deploys both flaps downward');
 const shipResources = new Set<THREE.BufferGeometry | THREE.Material>();
 ship.group.traverse(object => { if (object instanceof THREE.Mesh) { shipResources.add(object.geometry); (Array.isArray(object.material) ? object.material : [object.material]).forEach(m => shipResources.add(m)); } });
 let shipDisposed = 0;

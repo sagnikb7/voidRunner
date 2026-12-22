@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <g id="vr-half">
+      <!-- Exhaust plume centered cleanly beneath nacelle (x = 24) -->
+      <path fill="#66ccff" opacity="0.9" d="M21.5 46h5L24 57z"/>
+      <!-- Solid symmetrical fuselage, swept wing, wingtip pod, and engine nacelle -->
+      <path fill="#e6eff5" d="M32 7L28 21L26.5 31L9 37V32H6V47H9V43.5L20 40.5V46H28V41.5L32 43.5Z"/>
+      <!-- Clean sapphire canopy half -->
+      <path fill="#20688f" d="M32 16L29.2 25.5H32Z"/>
+    </g>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="#0b141e"/>
+  <use href="#vr-half"/>
+  <use href="#vr-half" transform="translate(64 0) scale(-1 1)"/>
+</svg>

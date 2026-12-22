@@ -10,8 +10,17 @@ const PR = CONFIG.plasmaRecharger;
 /** Shared beam/glow color — sky-blue plasma matching the ship's engine exhaust. */
 const BEAM_COLOR = 0x66ccff;
 
-/** Tracks total collections across all rechargers. Drives the difficulty ramp. */
-let globalCollectCount = 0;
+/** Live radar telemetry for the active plasma tower. */
+export interface TowerTelemetry {
+  active: boolean;
+  bearingDeg: number; // ship-up relative azimuth in [-180, 180]; + = right, - = left
+  distance: number;   // horizontal XZ distance in world units
+  timeLeft: number;   // seconds until expiry
+  expiring: boolean;  // true in the final 6 seconds
+}
+
+/** Tracks total collections across all rechargers. Drives the difficulty ramp (legacy export compatibility). */
+const EXPIRY_WARN_SECONDS = 6;
 
 // ─── PlasmaRecharger (single station) ────────────────────────────────────────
 //
@@ -40,18 +49,20 @@ export class PlasmaRecharger {
   private beamLight: THREE.PointLight;
   private beamRange: number;
   private glowRing: THREE.Mesh;
+  private glowEmissives: THREE.MeshStandardMaterial[] = [];
   private collectPoint = new THREE.Vector3();
 
-  constructor(x: number, groundY: number, z: number, beamRange = PR.beamRange) {
+  constructor(x: number, groundY: number, z: number, beamRange = PR.beamRange, foundationDepth = 4.0) {
     this.beamRange = beamRange;
     this.group = new THREE.Group();
+
+    const safeDepth = THREE.MathUtils.clamp(foundationDepth, 2.5, 18);
+    this.buildFoundationAndStructure(safeDepth);
 
     this.baseMesh = this.buildBasePad();
     this.group.add(this.baseMesh);
     this.glowRing = this.buildGlowRing();
     this.group.add(this.glowRing);
-    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(PR.baseRadius * 1.15, PR.baseRadius * 1.3, .45, 8), new THREE.MeshStandardMaterial({color:0x273442,metalness:.55,roughness:.65,flatShading:true}));
-    plinth.position.y=.22;this.group.add(plinth);
 
     this.beamMaterial = this.buildBeamMaterial();
     this.beamMesh = this.buildBeamCone(this.beamMaterial);
@@ -75,6 +86,8 @@ export class PlasmaRecharger {
 
     this.age += dt;
     this.beamMaterial.uniforms.uTime.value = this.age;
+    const timeLeft = Math.max(0, PR.lifetime - this.age);
+    this.beamMaterial.uniforms.uExpiring.value = timeLeft <= EXPIRY_WARN_SECONDS ? 1 - timeLeft / EXPIRY_WARN_SECONDS : 0;
 
     if (this.age >= PR.lifetime) {
       this.deactivate();
@@ -97,17 +110,21 @@ export class PlasmaRecharger {
    * @returns Fuel amount (0 if out of range or already used)
    */
   public tryCollect(shipPos: THREE.Vector3, previousPos = shipPos): number {
-    if (this.used || this.expired) return 0;
+    return this.tryCollectWithReward(shipPos, previousPos).fuel;
+  }
+
+  public tryCollectWithReward(shipPos: THREE.Vector3, previousPos = shipPos): { fuel: number; points: number } {
+    if (this.used || this.expired) return { fuel: 0, points: 0 };
     // Clip the flight segment to the beam's vertical slab, then find the nearest XZ point.
     const dy = shipPos.y - previousPos.y;
     let enter = 0, exit = 1;
     if (Math.abs(dy) < 1e-9) {
-      if (previousPos.y < this.worldPos.y || previousPos.y > this.worldPos.y + this.beamRange) return 0;
+      if (previousPos.y < this.worldPos.y || previousPos.y > this.worldPos.y + this.beamRange) return { fuel: 0, points: 0 };
     } else {
       const a = (this.worldPos.y - previousPos.y) / dy;
       const b = (this.worldPos.y + this.beamRange - previousPos.y) / dy;
       enter = Math.max(0, Math.min(a,b)); exit = Math.min(1, Math.max(a,b));
-      if (enter > exit) return 0;
+      if (enter > exit) return { fuel: 0, points: 0 };
     }
     const sx = shipPos.x - previousPos.x, sz = shipPos.z - previousPos.z;
     const length = sx*sx + sz*sz;
@@ -119,20 +136,22 @@ export class PlasmaRecharger {
     const dx = shipPos.x - this.worldPos.x;
     const dz = shipPos.z - this.worldPos.z;
     const horizDist = Math.sqrt(dx * dx + dz * dz);
-    if (horizDist > PR.collectionRadius) return 0;
+    if (horizDist > PR.collectionRadius) return { fuel: 0, points: 0 };
 
     // Vertical range check — must be above the pad and below beam top
     const shipAlt = shipPos.y - this.worldPos.y;
-    if (shipAlt < 0 || shipAlt > this.beamRange) return 0;
+    if (shipAlt < 0 || shipAlt > this.beamRange) return { fuel: 0, points: 0 };
 
-    // Fuel scales inversely with distance on both axes
-    const verticalFactor = 1.0 - (shipAlt / this.beamRange) * 0.8;
-    const horizFactor = 1.0 - (horizDist / PR.collectionRadius) * 0.5;
-    const fuel = PR.maxFuelReplenish * verticalFactor * horizFactor;
+    // Fuel & precision bonus scale inversely with distance on both axes.
+    // Floors guarantee even rim passes cover a normal cruising leg.
+    const verticalFactor = 1.0 - (shipAlt / this.beamRange) * 0.65;      // [0.35, 1.00]
+    const horizFactor = 1.0 - (horizDist / PR.collectionRadius) * 0.35;  // [0.65, 1.00]
+    const precision = verticalFactor * horizFactor;
+    const fuel = Math.max(18, PR.maxFuelReplenish * precision);
+    const points = 300 + Math.round(400 * precision);
 
     this.deactivate();
-    globalCollectCount++;
-    return fuel;
+    return { fuel, points };
   }
 
   // ── Cleanup ────────────────────────────────────────────────────────────────
@@ -153,44 +172,160 @@ export class PlasmaRecharger {
 
   // ── Internal helpers ───────────────────────────────────────────────────────
 
-  /** Turn off the beam visuals and dim the base pad. */
+  /** Turn off the beam visuals and dim the base pad and pylon indicators. */
   private deactivate() {
     this.used = true;
     this.beamMesh.visible = false;
     this.beamLight.visible = false;
     this.glowRing.visible = false;
     (this.baseMesh.material as THREE.MeshStandardMaterial).emissiveIntensity = 0;
+    for (const mat of this.glowEmissives) mat.emissiveIntensity = 0;
   }
 
   // ── Mesh builders ──────────────────────────────────────────────────────────
   // Each returns a positioned mesh ready to add to this.group.
 
-  /** Flat metallic cylinder sitting on the ground — the recharger's landing pad. */
+  /** Deep tapered foundation skirt, buttress pylons, and focusing vanes anchored into slopes. */
+  private buildFoundationAndStructure(foundationDepth: number): void {
+    const r = PR.baseRadius;
+    const concreteMat = new THREE.MeshStandardMaterial({
+      color: 0x222e3a,
+      metalness: 0.25,
+      roughness: 0.85,
+      flatShading: true,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -2,
+    });
+    const armorMat = new THREE.MeshStandardMaterial({
+      color: 0x394b5c,
+      metalness: 0.62,
+      roughness: 0.48,
+      flatShading: true,
+    });
+    const metalMat = new THREE.MeshStandardMaterial({
+      color: 0x718596,
+      metalness: 0.72,
+      roughness: 0.36,
+      flatShading: true,
+    });
+    const darkMat = new THREE.MeshStandardMaterial({
+      color: 0x131c25,
+      metalness: 0.2,
+      roughness: 0.9,
+      flatShading: true,
+    });
+    const indicatorMat = new THREE.MeshStandardMaterial({
+      color: BEAM_COLOR,
+      emissive: BEAM_COLOR,
+      emissiveIntensity: 1.8,
+      flatShading: true,
+    });
+    this.glowEmissives.push(indicatorMat);
+
+    // 1. Ground-anchored tapered octagonal pier extending well below the center terrain height.
+    const skirtTopY = 0.50;
+    const skirtHeight = skirtTopY + foundationDepth;
+    const skirtTopR = r * 1.24;
+    const skirtBotR = r * (1.58 + foundationDepth * 0.10);
+    const skirt = new THREE.Mesh(
+      new THREE.CylinderGeometry(skirtTopR, skirtBotR, skirtHeight, 8),
+      concreteMat,
+    );
+    skirt.position.y = skirtTopY - skirtHeight * 0.5;
+    this.group.add(skirt);
+
+    // 2. Beveled upper armored deck collar (y: 0.48 → 0.96, zero coplanar overlap with skirt/pad)
+    const collar = new THREE.Mesh(
+      new THREE.CylinderGeometry(r * 1.06, r * 1.25, 0.48, 8),
+      armorMat,
+    );
+    collar.position.y = 0.72;
+    this.group.add(collar);
+
+    // 3. Recessed dark inner emitter dish (clearly above basePad top at 1.18 → dish top at 1.32)
+    const well = new THREE.Mesh(
+      new THREE.CylinderGeometry(r * 0.72, r * 0.74, 0.14, 16),
+      darkMat,
+    );
+    well.position.y = 1.25;
+    this.group.add(well);
+
+    // 4. Outer metallic rim bezel around emitter dish (matching 16-sided profile — no sawtooth!)
+    const rim = new THREE.Mesh(
+      new THREE.TorusGeometry(r * 0.80, 0.14, 8, 16),
+      metalMat,
+    );
+    rim.rotation.x = -Math.PI / 2;
+    rim.position.y = 1.28;
+    this.group.add(rim);
+
+    // 5. Four angled structural buttresses + inward-leaning plasma focusing vanes
+    const strutHeight = 1.9 + Math.min(foundationDepth * 0.55, 3.8);
+    const strutGeo = new THREE.BoxGeometry(0.95, strutHeight, 1.35);
+    const capGeo = new THREE.BoxGeometry(0.72, 0.32, 0.95);
+    const lightGeo = new THREE.BoxGeometry(0.46, 0.24, 0.16);
+    const vaneGeo = new THREE.CylinderGeometry(0.11, 0.28, 2.05, 5);
+
+    for (let i = 0; i < 4; i++) {
+      const angle = (i * Math.PI) / 2 + Math.PI / 4;
+
+      const pylonGroup = new THREE.Group();
+      pylonGroup.rotation.y = angle;
+
+      // Angled concrete/armor buttress leg anchoring down into the slope
+      const strut = new THREE.Mesh(strutGeo, armorMat);
+      strut.position.set(0, 0.65 - strutHeight * 0.36, r * 1.16);
+      strut.rotation.x = -0.34;
+      pylonGroup.add(strut);
+
+      // Metallic shoulder block atop buttress
+      const cap = new THREE.Mesh(capGeo, metalMat);
+      cap.position.set(0, PR.baseHeight + 0.12, r * 0.98);
+      pylonGroup.add(cap);
+
+      // Outer indicator beacon strip (dims after collection)
+      const beacon = new THREE.Mesh(lightGeo, indicatorMat);
+      beacon.position.set(0, PR.baseHeight + 0.12, r * 1.43);
+      pylonGroup.add(beacon);
+
+      // Low-poly focusing vane angled inward toward beam base
+      const vane = new THREE.Mesh(vaneGeo, metalMat);
+      vane.position.set(0, PR.baseHeight + 1.05, r * 0.72);
+      vane.rotation.x = -0.28;
+      pylonGroup.add(vane);
+
+      this.group.add(pylonGroup);
+    }
+  }
+
+  /** Metallic core emitter pad sitting cleanly between collar (0.96) and well (1.18). */
   private buildBasePad(): THREE.Mesh {
-    const geo = new THREE.CylinderGeometry(PR.baseRadius, PR.baseRadius, PR.baseHeight, 12);
+    const geo = new THREE.CylinderGeometry(PR.baseRadius * 0.96, PR.baseRadius * 1.06, 0.22, 16);
     const mat = new THREE.MeshStandardMaterial({
       color: 0x526474,
       metalness: 0.65,
-      roughness: 0.45,
+      roughness: 0.42,
       emissive: BEAM_COLOR,
-      emissiveIntensity: 0.3,
+      emissiveIntensity: 0.32,
+      flatShading: true,
     });
     const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.y = PR.baseHeight / 2;
+    mesh.position.y = 1.07; // bottom 0.96 → top 1.18 (zero z-fighting!)
     return mesh;
   }
 
-  /** Glowing torus ring sitting on top of the base pad. */
+  /** Glowing plasma emitter ring seated clearly above the emitter dish (y = 1.40). */
   private buildGlowRing(): THREE.Mesh {
-    const geo = new THREE.TorusGeometry(PR.baseRadius * 0.6, 0.15, 8, 24);
+    const geo = new THREE.TorusGeometry(PR.baseRadius * 0.54, 0.11, 8, 24);
     const mat = new THREE.MeshBasicMaterial({
       color: BEAM_COLOR,
       transparent: true,
-      opacity: 0.6,
+      opacity: 0.78,
     });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.rotation.x = -Math.PI / 2;
-    mesh.position.y = PR.baseHeight + 0.05;
+    mesh.position.y = 1.40;
     return mesh;
   }
 
@@ -201,12 +336,12 @@ export class PlasmaRecharger {
   private buildBeamCone(material: THREE.ShaderMaterial): THREE.Mesh {
     const geo = new THREE.CylinderGeometry(
       PR.beamConeSpread,  // wide end (top)
-      PR.beamBaseRadius,  // base end (bottom) — wider than a point for a searchlight look
+      PR.beamBaseRadius * 0.92,  // base end slightly inside emitter ring
       this.beamRange,
       20, 8, true,        // soft shader, modest geometry budget
     );
     const mesh = new THREE.Mesh(geo, material);
-    mesh.position.y = PR.baseHeight + this.beamRange / 2;
+    mesh.position.y = 1.38 + this.beamRange / 2;
     return mesh;
   }
 
@@ -234,6 +369,7 @@ export class PlasmaRecharger {
       uniforms: {
         uTime: { value: 0 },
         uColor: { value: new THREE.Color(BEAM_COLOR) },
+        uExpiring: { value: 0 },
       },
       vertexShader: /* glsl */ `
         varying vec2 vUv;
@@ -248,6 +384,7 @@ export class PlasmaRecharger {
       fragmentShader: /* glsl */ `
         uniform float uTime;
         uniform vec3 uColor;
+        uniform float uExpiring;
         varying vec2 vUv;
         varying float vHeight;
 
@@ -267,8 +404,9 @@ export class PlasmaRecharger {
         }
 
         void main() {
-          // Fade out toward the top of the beam
-          float baseFade = (1.0 - vHeight * 0.6) * (1.0-smoothstep(.75,1.0,vHeight));
+          // Soft bottom feather prevents zig-zag seam where beam meets emitter dish; fades toward top.
+          float bottomFade = smoothstep(0.0, 0.035, vHeight);
+          float baseFade = bottomFade * (1.0 - vHeight * 0.6) * (1.0 - smoothstep(0.75, 1.0, vHeight));
 
           // Two layers of scrolling noise — simulates rising plasma
           float n1 = noise(vec2(vUv.x * 6.0, vUv.y * 4.0 - uTime * 1.5));
@@ -279,8 +417,10 @@ export class PlasmaRecharger {
           float pulse = 0.9 + 0.1 * sin(uTime * 3.0);
 
           float filaments = .8 + .2 * pow(.5+.5*sin(vUv.x*75.4-uTime*.4),8.0);
-          float alpha = baseFade * shimmer * pulse * filaments * 0.28;
-          gl_FragColor = vec4(uColor, alpha);
+          float expirePulse = mix(1.0, 0.55 + 0.45 * sin(uTime * 11.0), uExpiring);
+          vec3 beamCol = mix(uColor, vec3(0.95, 0.68, 0.28), uExpiring * 0.72);
+          float alpha = baseFade * shimmer * pulse * filaments * expirePulse * 0.28;
+          gl_FragColor = vec4(beamCol, alpha);
         }
       `,
       transparent: true,
@@ -304,6 +444,8 @@ export class PlasmaRechargerManager {
   private rechargers: PlasmaRecharger[] = [];
   private getTerrainHeight: (x: number, z: number) => number;
   private firstSpawn = true;
+  private collectCount = 0;
+  private lastSpawnSide: -1 | 1 = 1;
   private previousShipPos = new THREE.Vector3();
   private hasPreviousPosition = false;
   private passedDirection = new THREE.Vector3();
@@ -325,9 +467,34 @@ export class PlasmaRechargerManager {
   constructor(scene: THREE.Scene, getTerrainHeight: (x: number, z: number) => number) {
     this.scene = scene;
     this.getTerrainHeight = getTerrainHeight;
-    // Reset the module-global difficulty counter so each new game starts at
-    // baseline difficulty (rechargers spawn directly ahead again).
-    globalCollectCount = 0;
+    this.collectCount = 0;
+  }
+
+  /** Compute ship-up bearing & distance to the active plasma tower for the HUD radar. */
+  public getActiveTelemetry(shipPos: THREE.Vector3, shipQuaternion: THREE.Quaternion): TowerTelemetry | null {
+    const active = this.rechargers.find(r => !r.used && !r.expired);
+    if (!active) return null;
+    const dx = active.worldPos.x - shipPos.x;
+    const dz = active.worldPos.z - shipPos.z;
+    const distance = Math.hypot(dx, dz);
+    const forward = this.passedDirection.set(0, 0, 1).applyQuaternion(shipQuaternion);
+    forward.y = 0;
+    if (forward.lengthSq() < 0.001) forward.set(0, 0, 1);
+    forward.normalize();
+    // Right-hand basis in XZ looking down from +Y: right = forward × up = (-forward.z, 0, forward.x)
+    const rightX = -forward.z;
+    const rightZ = forward.x;
+    const fwdDot = dx * forward.x + dz * forward.z;
+    const rightDot = dx * rightX + dz * rightZ;
+    const bearingDeg = Math.atan2(rightDot, fwdDot) * (180 / Math.PI);
+    const timeLeft = Math.max(0, PR.lifetime - active.age);
+    return {
+      active: true,
+      bearingDeg,
+      distance,
+      timeLeft,
+      expiring: timeLeft <= EXPIRY_WARN_SECONDS,
+    };
   }
 
   // ── Per-frame update ───────────────────────────────────────────────────────
@@ -361,10 +528,11 @@ export class PlasmaRechargerManager {
       this.toTower.subVectors(recharger.worldPos,shipPos); this.toTower.y=0;
       if (!recharger.used && !recharger.expired && this.toTower.dot(this.passedDirection) < -PR.spawning.passedDistance) recharger.expire();
       recharger.tick(dt);
-      const fuel = recharger.tryCollect(shipPos, this.hasPreviousPosition ? this.previousShipPos : shipPos);
-      if (fuel > 0) {
-        totalFuel += fuel;
-        totalPoints += PR.collectPoints;
+      const reward = recharger.tryCollectWithReward(shipPos, this.hasPreviousPosition ? this.previousShipPos : shipPos);
+      if (reward.fuel > 0) {
+        this.collectCount++;
+        totalFuel += reward.fuel;
+        totalPoints += reward.points;
         this.shipGlowTimer = PR.shipGlowDuration;
       }
     }
@@ -393,8 +561,9 @@ export class PlasmaRechargerManager {
     this.rechargers = [];
     this.shipGlowTimer = 0;
     this.firstSpawn = true;
+    this.collectCount = 0;
+    this.lastSpawnSide = 1;
     this.hasPreviousPosition = false;
-    globalCollectCount = 0;
   }
 
   // ── Spawning ───────────────────────────────────────────────────────────────
@@ -409,13 +578,36 @@ export class PlasmaRechargerManager {
    *   - The first spawn is always at a fixed distance so the player sees it immediately
    */
   private spawnNext(shipPos: THREE.Vector3, shipQuaternion: THREE.Quaternion, fuelPercent: number, speed: number) {
-    const site = choosePlasmaSite(shipPos, shipQuaternion, fuelPercent, speed,
-      this.firstSpawn ? PR.spawning.firstDistance : this.calculateSpawnDistance(fuelPercent),
-      globalCollectCount / PR.difficultyRampCount,
-      (x,z)=>this.getTerrainHeight(x,z)+CONFIG.terrain.groupYOffset, Math.random, this.constrainSpawnX);
-    if (!site) return;
+    const isFirst = this.firstSpawn;
+    const difficulty = isFirst ? 0 : Math.max(0.25, this.collectCount / PR.difficultyRampCount);
+    // Flip left/right side ~75% of the time so consecutive towers weave naturally.
+    this.lastSpawnSide = Math.random() < 0.75 ? (this.lastSpawnSide === 1 ? -1 : 1) : this.lastSpawnSide;
+    const targetDist = isFirst ? PR.spawning.firstDistance : this.calculateSpawnDistance(fuelPercent);
+    const groundAt = (x: number, z: number) => this.getTerrainHeight(x, z) + CONFIG.terrain.groupYOffset;
+    let site = choosePlasmaSite(
+      shipPos, shipQuaternion, fuelPercent, speed, targetDist, difficulty,
+      groundAt, Math.random, this.constrainSpawnX, this.lastSpawnSide,
+    );
+    // Fair emergency fallback straight ahead if candidate search returned nothing.
+    if (!site) {
+      const fwd = this.passedDirection.set(0, 0, 1).applyQuaternion(shipQuaternion);
+      fwd.y = 0;
+      if (fwd.lengthSq() < 0.001) fwd.set(0, 0, 1);
+      fwd.normalize();
+      const fx = shipPos.x + fwd.x * Math.max(160, Math.min(targetDist, 320));
+      const fz = shipPos.z + fwd.z * Math.max(160, Math.min(targetDist, 320));
+      site = { x: fx, y: groundAt(fx, fz), z: fz, score: 0, feasible: false };
+    }
     this.firstSpawn = false;
-    const recharger = new PlasmaRecharger(site.x, site.y, site.z);
+    const sampleRadius = PR.baseRadius * 1.65;
+    let lowestY = site.y;
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const y = groundAt(site.x + Math.cos(a) * sampleRadius, site.z + Math.sin(a) * sampleRadius);
+      if (y < lowestY) lowestY = y;
+    }
+    const foundationDepth = Math.max(3.0, (site.y - lowestY) + 2.0);
+    const recharger = new PlasmaRecharger(site.x, site.y, site.z, PR.beamRange, foundationDepth);
     this.rechargers.push(recharger);
     this.scene.add(recharger.group);
   }

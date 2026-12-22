@@ -1,5 +1,4 @@
 import React, { useEffect, useRef } from 'react';
-import { Bird } from 'lucide-react';
 export { WorldPreview as WorldArt } from './WorldPreview';
 
 export class PreviewBoundary extends React.Component<{ children: React.ReactNode }, { failed: boolean }> {
@@ -24,8 +23,21 @@ export function Metric({ label, value, unit }: { label: string; value: React.Rea
 }
 export function Brand() {
   return <span className="brand">
-    <Bird size={30} strokeWidth={1.5} aria-hidden="true" />
-    <span>Garuda Aerospace<small>Flight operations</small>
+    <svg width="32" height="32" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+      <g>
+        <path fill="#66ccff" opacity="0.9" d="M21.5 46h5L24 56z" />
+        <path fill="currentColor" d="M32 7L28 21L26.5 31L9 37V32H6V47H9V43.5L20 40.5V46H28V41.5L32 43.5Z" />
+        <path fill="#20688f" d="M32 16L29.2 25.5H32Z" />
+      </g>
+      <g transform="translate(64 0) scale(-1 1)">
+        <path fill="#66ccff" opacity="0.9" d="M21.5 46h5L24 56z" />
+        <path fill="currentColor" d="M32 7L28 21L26.5 31L9 37V32H6V47H9V43.5L20 40.5V46H28V41.5L32 43.5Z" />
+        <path fill="#20688f" d="M32 16L29.2 25.5H32Z" />
+      </g>
+    </svg>
+    <span className="brand__wordmark">
+      <span className="brand__title">VoidRunner</span>
+      <small>Flight division</small>
     </span>
   </span>;
 }

@@ -103,21 +103,21 @@ const masterConfig = {
     beamConeSpread: 8,
     beamBaseRadius: 2,
     beamRange: 90,
-    maxFuelReplenish: 70,   // max fuel at point-blank flyover
+    maxFuelReplenish: 75,   // max fuel at point-blank flyover (floor 18 on rim pass)
     collectionRadius: 15,   // horizontal collection radius inside the beam height
     shipGlowDuration: 1.2,  // seconds the ship glows after collecting
-    lifetime: 30,           // seconds before uncollected recharger expires
-    maxAngleOffset: .65,    // at most ~37°, reduced further by speed and low fuel
-    difficultyRampCount: 20,// collections before difficulty plateaus
-    collectPoints: 500,     // score awarded per collection
+    lifetime: 26,           // seconds before uncollected recharger expires (last 6s amber pulse)
+    maxAngleOffset: .85,    // ~49° max lateral deviation so flights genuinely bank & weave
+    difficultyRampCount: 8, // collections before full weave spread unlocks
+    collectPoints: 500,     // nominal score baseline (scaled 390–700 by precision)
     spawning: {
       reactionSeconds: 3.5,
       maxSearchDistance: 650,
       routeClearance: 16,
       passedDistance: 180,
-      firstDistance: 500,   // first recharger is placed close so player sees it
-      minDistance: 250,     // closest spawn when fuel is low
-      maxDistance: 500,     // farthest spawn when fuel is full
+      firstDistance: 500,   // first recharger is placed ahead for immediate sightline
+      minDistance: 280,     // closest spawn when fuel is low
+      maxDistance: 600,     // farthest spawn when fuel is full
     },
   },
 
@@ -201,7 +201,8 @@ const masterConfig = {
     warningShakeTimer: 0.08,     // Subtle ground proximity feedback.
     shakeThreshold: 0.4,         // motion intensity needed to trigger speed shake
     shakeStrengthMultiplier: 1.2, // Keep the aiming picture stable.
-    speedBuffetAmplitude: 0,      // Disabled by default: exhaust/FOV/trails sell speed without aim jitter.
+    speedBuffetAmplitude: 0.42,   // Subtle organic camera shake at high speed (boost or diving).
+    speedBuffetOnsetSpeed: 155,   // m/s (~558 km/h) sweet spot where high-speed shake begins.
     hullBuffetOnset: .85,         // Render-only hull vibration above 85% of absolute top speed.
     hullBuffetAmplitude: .009,    // Radians: at most ~0.52° roll; pitch is 40% of this.
     speedChangeDivisor: 5.0,     // normalizes speed delta to 0–1 range

@@ -5,7 +5,12 @@ export default defineConfig({
   plugins: [react()],
   server: {
     host: '127.0.0.1',
-    port: 5187,
+    port: 7070,
+    strictPort: true,
+  },
+  preview: {
+    host: '127.0.0.1',
+    port: 7070,
     strictPort: true,
   },
   build: {
