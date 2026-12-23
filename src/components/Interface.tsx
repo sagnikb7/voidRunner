@@ -85,5 +85,11 @@ export function Controls() {
         <kbd>Esc</kbd>
       </dd>
     </div>
+    <div>
+      <dt>Fullscreen</dt>
+      <dd>
+        <kbd>F</kbd>
+      </dd>
+    </div>
   </dl>;
 }

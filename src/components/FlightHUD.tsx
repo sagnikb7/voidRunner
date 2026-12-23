@@ -130,12 +130,14 @@ export function FlightRadar({ tower, heading = 0 }: { tower: TowerTelemetry | nu
 }
 
 /** Numeric readouts are sampled; safety cues always use current telemetry. */
-export function FlightHUD({ stats, fuelEnabled, track, musicEnabled, onToggleMusic }: {
+export function FlightHUD({ stats, fuelEnabled, track, musicEnabled, onToggleMusic, fullscreenActive, fullscreenSupported }: {
   stats: GameStats;
   fuelEnabled: boolean;
   track: RadioTrack | null;
   musicEnabled: boolean;
   onToggleMusic: () => void;
+  fullscreenActive: boolean;
+  fullscreenSupported: boolean;
 }) {
   const latest = useRef(stats);
   latest.current = stats;
@@ -199,6 +201,9 @@ export function FlightHUD({ stats, fuelEnabled, track, musicEnabled, onToggleMus
       {fuelEnabled && <div className="hud-divider" aria-hidden="true" />}
       <FlightRadio track={track} enabled={musicEnabled} onToggle={onToggleMusic} className="flight-radio--hud" />
     </div>
-    <span className="hud-pause-hint" data-booted={navBooted}><kbd>ESC</kbd> Pause</span>
+    <div className="hud-key-hints" data-booted={navBooted}>
+      <span><kbd>ESC</kbd> Pause</span>
+      {fullscreenSupported && <span><kbd>F</kbd> {fullscreenActive ? 'Exit fullscreen' : 'Fullscreen'}</span>}
+    </div>
   </section>;
 }

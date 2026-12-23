@@ -15,6 +15,7 @@ import { MusicManager, RADIO_TRACKS } from './engine/MusicManager';
 import type { RadioTrack } from './engine/MusicManager';
 import { CONFIG } from './engine/constants';
 import { createWorld, discoverWorld, parseWorldCode } from './engine/WorldProfile';
+import { useFullscreen } from './components/useFullscreen';
 
 const LIVERIES = [
   { name: 'Ceramic',   skin: '#dce4ec', accentColor: '#e07a3d' },
@@ -40,6 +41,7 @@ export default function App() {
   const [codeError, setCodeError] = useState('');
   const [manual, setManual] = useState(false);
   const [paused, setPaused] = useState(false);
+  const { active: fullscreenActive, supported: fullscreenSupported, toggle: toggleFullscreen } = useFullscreen();
   const [ready, setReady] = useState(false);
   const [effects, setEffects] = useState<EffectsLevel>('standard');
   const effectsRef = useRef(effects);
@@ -74,12 +76,18 @@ export default function App() {
     if (screen !== 'playing') return;
     const key = (e: KeyboardEvent) => {
       // The native dialog owns Escape while paused, avoiding a double toggle.
-      if (e.key === 'Escape' && !e.repeat && !pauseRef.current) { e.preventDefault(); pause(true); }
+      if (e.key === 'Escape' && !e.repeat && !pauseRef.current) {
+        // While fullscreen, the browser consumes Escape to leave fullscreen; never pause on that press.
+        if (document.fullscreenElement) return;
+        e.preventDefault(); pause(true);
+      } else if ((e.key === 'f' || e.key === 'F') && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !pauseRef.current) {
+        toggleFullscreen();
+      }
     };
     const blur = () => pause(true);
     window.addEventListener('keydown', key); window.addEventListener('blur', blur);
     return () => { window.removeEventListener('keydown', key); window.removeEventListener('blur', blur); };
-  }, [screen, pause]);
+  }, [screen, pause, toggleFullscreen]);
   useEffect(() => {
     if (screen !== 'playing' || !container.current || !user) return;
     const flightContainer = container.current;
@@ -239,7 +247,7 @@ export default function App() {
       </div>
       {!ready && <div className="flight-loading" role="status"><span className="loading-orbit" aria-hidden="true" />Preparing terrain…</div>}
       <FlightWarning warning={stats.warning} motion={effects !== 'off'} />
-      <FlightHUD stats={stats} fuelEnabled={CONFIG.fuel.enabled} track={radioTrack} musicEnabled={musicEnabled} onToggleMusic={() => setMusicEnabled(value => !value)} />
+      <FlightHUD stats={stats} fuelEnabled={CONFIG.fuel.enabled} track={radioTrack} musicEnabled={musicEnabled} onToggleMusic={() => setMusicEnabled(value => !value)} fullscreenActive={fullscreenActive} fullscreenSupported={fullscreenSupported} />
       {paused && <Modal title="Flight paused" onClose={() => pause(false)}>
         <p className="muted">{world.name} · {region} · {world.conditions.timeOfDay}</p>
         <p className="fineprint">{(stats.dist / 1000).toFixed(2)} km flown · {number(stats.points)} credits earned · {world.code}</p>
