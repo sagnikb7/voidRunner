@@ -72,6 +72,42 @@ dd { margin: 0; color: var(--subtle); }
 .recipe dd { margin-top: 7px; font-size: .91rem; }
 .aside { border-left: 2px solid var(--accent); padding: 0 0 0 15px; color: var(--subtle); margin: 26px 0; }
 .aside strong { display: block; color: var(--ink); margin-bottom: 3px; }
+.pipeline { margin: 28px 0 0; padding: clamp(12px, 3vw, 27px); background: var(--panel); }
+.pipeline-flow, .pipeline-lanes { list-style: none; margin: 0; padding: 0; }
+.pipeline-flow { display: grid; gap: 30px; }
+.pipeline-card { position: relative; padding: 13px clamp(10px, 2vw, 18px); background: var(--page); border-top: 2px solid var(--accent); }
+.pipeline-main { width: min(100%, 560px); justify-self: center; }
+.pipeline-card .kicker { margin-bottom: 5px; }
+.pipeline-card p:not(.kicker) { margin: 5px 0 0; font-size: .88rem; color: var(--subtle); }
+.pipeline-card a { display: inline-block; margin: 7px 8px 0 0; font-size: .82rem; }
+.pipeline-lanes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--lane-gap); }
+.pipeline-branches { position: relative; --lane-gap: 16px; }
+.pipeline-branches::before, .pipeline-branches::after { content: ''; position: absolute; inset-inline: calc(25% - var(--lane-gap) / 4); border-top: 1px solid var(--accent); }
+.pipeline-branches::before { top: -15px; }
+.pipeline-branches::after { bottom: -15px; }
+.pipeline-main:first-child::after, .pipeline-lanes > li::before, .pipeline-lanes > li::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  width: 1px;
+  height: 15px;
+  background: var(--accent);
+}
+.pipeline-main:first-child::after, .pipeline-lanes > li::after { top: 100%; }
+.pipeline-lanes > li::before { bottom: 100%; height: 17px; }
+.pipeline-main:not(:first-child)::before {
+  content: '';
+  position: absolute;
+  bottom: calc(100% + 2px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: 9px;
+  height: 15px;
+  background: var(--accent);
+  clip-path: polygon(45% 0, 55% 0, 55% calc(100% - 6px), 100% calc(100% - 6px), 50% 100%, 0 calc(100% - 6px), 45% calc(100% - 6px));
+}
+.pipeline-main:last-child::before { height: 30px; }
+.pipeline figcaption { margin-top: 13px; font-size: .86rem; color: var(--subtle); }
 .study { margin: 28px 0; padding: 20px; background: var(--panel); }
 .study-header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 5px 12px; }
 .study-header span { font: .68rem/1.5 var(--mono); color: var(--subtle); text-transform: uppercase; letter-spacing: .09em; }

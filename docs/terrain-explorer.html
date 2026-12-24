@@ -36,6 +36,7 @@
       <nav class="contents" aria-label="On this page">
         <p class="kicker">In this guide</p>
         <a href="#overview">The world recipe</a>
+        <a href="#pipeline">Whole pipeline</a>
         <a href="#terrain">Terrain</a>
         <a href="#surface">Rocks &amp; surfaces</a>
         <a href="#atmosphere">Atmosphere &amp; light</a>
@@ -57,6 +58,48 @@
           </dl>
           <p>Separate streams of seeded choices let weather and sky styling evolve without reshuffling the land. The giant and moon’s starting layout is chosen with the world family. The globe on the Mission and Flight Report screens has its own seeded display size.</p>
           <p class="aside"><strong>How to read the diagrams</strong> The panorama comes from the game renderer. The interactive studies below simplify individual effects so you can compare them in isolation.</p>
+        </section>
+
+        <section id="pipeline" aria-labelledby="pipeline-title">
+          <h2 id="pipeline-title">Whole pipeline</h2>
+          <p class="lede">Follow a world from its code to the first seconds of flight. The same recipe shapes both the terrain under the ship and the sky around it.</p>
+          <figure class="pipeline">
+            <ol class="pipeline-flow" role="list">
+              <li class="pipeline-card pipeline-main">
+                <p class="kicker">Choose a destination</p>
+                <h3>From world code to recipe</h3>
+                <p>Use a new seed or load a known code. The seed sets the family, time, weather, sky style, and celestial layout.</p>
+              </li>
+              <li class="pipeline-branches">
+                <ul class="pipeline-lanes" role="list" aria-label="Two branches of the world recipe">
+                  <li class="pipeline-card">
+                    <h3>Ground</h3>
+                    <p>Blend regions into a heightfield, carve seeded craters, and clear the departure corridor. Build nearby tiles, color them, and scatter rocks on eligible tiles.</p>
+                    <a href="#terrain">Terrain</a>
+                    <a href="#surface">Rocks &amp; surfaces</a>
+                  </li>
+                  <li class="pipeline-card">
+                    <h3>Sky &amp; light</h3>
+                    <p>Build the dome, stars, gas giant, and moon. Set the haze and scene lighting from the chosen conditions.</p>
+                    <a href="#atmosphere">Atmosphere &amp; light</a>
+                    <a href="#celestial">Planets &amp; rings</a>
+                  </li>
+                </ul>
+              </li>
+              <li class="pipeline-card pipeline-main">
+                <p class="kicker">Launch</p>
+                <h3>Bring both branches into the flight scene</h3>
+                <p>Sample the ground to position the ship. The launch fog thins and the departure corridor comes into view.</p>
+              </li>
+              <li class="pipeline-card pipeline-main">
+                <p class="kicker">As you fly</p>
+                <h3>Update the view and query the ground</h3>
+                <p>Ship position moves the terrain tile window. The background follows the camera. Ground samples drive collision checks, guide tower placement, and tell the wing wakes what to kick up.</p>
+                <a href="#flight">The world in flight</a>
+              </li>
+            </ol>
+            <figcaption>Tile loading repeats as you move. The world recipe stays fixed for that flight.</figcaption>
+          </figure>
         </section>
 
         <section id="terrain" aria-labelledby="terrain-title">
