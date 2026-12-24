@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { TriangleAlert, OctagonAlert, Gauge, Atom, Flame, Radio, Volume2, VolumeX } from 'lucide-react';
+import { TriangleAlert, OctagonAlert, Atom, Zap, Radio, Volume2, VolumeX } from 'lucide-react';
 import { CONFIG } from '../engine/constants';
 import type { GameStats } from '../engine/GameEngine';
 import type { RadioTrack } from '../engine/MusicManager';
@@ -61,17 +61,19 @@ export function FlightWarning({ warning, stats, motion }: { warning: string; sta
   );
 }
 
-export function FlightRadio({ track, enabled, onToggle, className = '' }: {
+export function FlightRadio({ track, enabled, onToggle, className = '', compact = false }: {
   track: RadioTrack | null;
   enabled: boolean;
   onToggle: () => void;
   className?: string;
+  compact?: boolean;
 }) {
+  const trackTitle = compact && !enabled ? 'Muted' : track?.title ?? 'Selecting a track';
   return <div className={`flight-radio ${className}`.trim()} role="group" aria-label="Flight radio">
-    <Radio size={15} strokeWidth={1.65} aria-hidden="true" />
+    {!compact && <Radio size={15} strokeWidth={1.65} aria-hidden="true" />}
     <div className="flight-radio__copy">
-      <span className="flight-radio__status">{enabled ? 'Flight radio · On' : 'Flight radio · Off'}</span>
-      <strong title={track?.title ?? 'Selecting a track'} aria-live="polite" aria-atomic="true">{track?.title ?? 'Selecting a track'}</strong>
+      <span className="flight-radio__status">{compact ? 'Flight radio' : enabled ? 'Flight radio · On' : 'Flight radio · Off'}</span>
+      <strong title={trackTitle} aria-live="polite" aria-atomic="true">{trackTitle}</strong>
     </div>
     <button type="button" className="flight-radio__toggle" aria-label={enabled ? 'Turn music off' : 'Turn music on'} title={enabled ? 'Turn music off' : 'Turn music on'} aria-pressed={enabled} onClick={onToggle}>
       {enabled ? <Volume2 size={15} strokeWidth={1.65} aria-hidden="true" /> : <VolumeX size={15} strokeWidth={1.65} aria-hidden="true" />}
@@ -205,7 +207,7 @@ export function FlightHUD({ stats, fuelEnabled, track, musicEnabled, onToggleMus
     return () => window.clearInterval(timer);
   }, []);
   const reserve = Math.max(0, Math.min(1, stats.fuel / Math.max(1, stats.maxFuel)));
-  const clearance = Math.max(0, Math.min(100, stats.clearance));
+  const clearance = Math.max(0, stats.clearance);
   const clearanceZone = clearance < 15 ? 'danger' : clearance < 30 ? 'warn' : 'safe';
   const altZone = altitude >= CONFIG.altitude.criticalThreshold
     ? 'critical'
@@ -229,50 +231,52 @@ export function FlightHUD({ stats, fuelEnabled, track, musicEnabled, onToggleMus
   return <section className="flight-deck" aria-label="Flight instruments">
     <div className="hud-pod hud-navigation" data-booted={navBooted}>
       <div className="hud-speed">
-        <span className="hud-label hud-label--icon"><Gauge strokeWidth={1.7} aria-hidden="true" />Airspeed</span>
-        <div className="hud-speed__value"><strong>{speed}</strong><small>km/h</small></div>
-        <div className="hud-altitude" data-alt-zone={altZone}>
-          <span>Alt</span>
-          <span>{altitude}{altitude >= 110 && <small> / {CONFIG.altitude.warningThreshold}</small>} <small>m</small></span>
+        <div className="hud-row-head">
+          <span className="hud-label">Airspeed</span>
+          <span className="hud-mode">{stats.isCrashing ? 'Impact' : stats.boosting ? 'Boost' : 'Cruise'}</span>
+        </div>
+        <div className="hud-instrument-value"><strong>{speed}</strong><small>km/h</small></div>
+        <div className="hud-instrument-detail hud-altitude" data-alt-zone={altZone}>
+          <span className="hud-label">Altitude</span>
+          <span>{altitude}{altitude >= 110 && <small className="hud-altitude__limit"> / {CONFIG.altitude.warningThreshold}</small>} <small>m</small></span>
         </div>
       </div>
       <div className="hud-divider" aria-hidden="true" />
-      <div className="hud-terrain" data-warning={!!stats.warning} data-clearance={clearanceZone}>
-        <div className="hud-row-head">
-          <span className="hud-label">{stats.isCrashing ? 'Impact' : stats.boosting ? 'Boost' : 'Cruise'}</span>
-          <span className="hud-readout">{clearance} m</span>
+      <div className="hud-terrain" data-clearance={clearanceZone}>
+        <span className="hud-label">Clearance</span>
+        <div className="hud-instrument-value"><strong>{clearance}</strong><small>m</small></div>
+        <div className="hud-clearance-bar" role="meter" aria-label="Ground clearance in metres"
+          aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, clearance)} aria-valuetext={`${clearance} m`}>
+          <span style={{ width: `${Math.min(100, clearance)}%` }} />
         </div>
-        <meter aria-label="Ground clearance in metres, scale capped at 100" min={0} max={100} low={15} high={30} optimum={100} value={clearance} />
-        <div className="hud-terrain-meta hud-caption">
-          <span>Clearance</span>
-          <span aria-label={`Distance ${distanceLabel}`}>{distanceLabel}</span>
+        <div className="hud-instrument-detail">
+          <span className="hud-label">Flown</span>
+          <span>{distanceLabel}</span>
         </div>
       </div>
       <div className="hud-divider" aria-hidden="true" />
       <FlightRadar tower={stats.tower} heading={stats.heading} />
     </div>
     <div className="hud-pod hud-systems" data-booted={sysBooted}>
-      {fuelEnabled && <div className="hud-reserve" data-low={reserve <= .25}>
-        <div className="hud-row-head">
-          <span className="hud-label hud-label--icon"><Atom strokeWidth={1.7} aria-hidden="true" />Plasma</span>
-          <span className="hud-readout">{reservePct}%</span>
+      {fuelEnabled && <div className="hud-power hud-reserve" data-low={reserve <= .25}>
+        <span className="hud-label hud-label--icon"><Atom strokeWidth={1.7} aria-hidden="true" />Plasma</span>
+        <div className="hud-instrument-value"><strong>{reservePct}</strong><small>%</small></div>
+        <div className="hud-power-bar" role="meter" aria-label="Plasma reserve" aria-valuemin={0} aria-valuemax={100} aria-valuenow={reservePct}>
+          <span style={{ width: `${reserve * 100}%` }} />
         </div>
-        <meter aria-label="Plasma reserve" id="plasma-meter" min={0} max={1} low={.25} optimum={1} value={reserve} />
-        <span className="hud-caption" role="status">{stats.statusMessage || (reserve <= .25 ? 'Low reserve' : '')}</span>
+        <span className="hud-power-status" role="status">{stats.statusMessage || (reserve <= .25 ? 'Low reserve' : '')}</span>
       </div>}
       {fuelEnabled && <div className="hud-divider" aria-hidden="true" />}
-      <div className="hud-nos" data-nos-state={nosState}>
-        <div className="hud-row-head">
-          <span className="hud-label hud-label--icon"><Flame strokeWidth={1.7} aria-hidden="true" />NOS</span>
-          <span className="hud-readout">{nosPct}%</span>
+      <div className="hud-power hud-nos" data-nos-state={nosState}>
+        <span className="hud-label hud-label--icon"><Zap strokeWidth={1.7} aria-hidden="true" />NOS</span>
+        <div className="hud-instrument-value"><strong>{nosPct}</strong><small>%</small></div>
+        <div className="hud-power-bar" role="progressbar" aria-label="NOS boost capacitor" aria-valuemin={0} aria-valuemax={100} aria-valuenow={nosPct}>
+          <span style={{ width: `${nosPct}%` }} />
         </div>
-        <div className="hud-nos__bar" role="progressbar" aria-label="NOS boost capacitor" aria-valuemin={0} aria-valuemax={100} aria-valuenow={nosPct}>
-          <span className="hud-nos__fill" style={{ width: `${nosPct}%` }} />
-        </div>
-        <span className="hud-caption">{nosStatusText}</span>
+        <span className="hud-power-status">{nosStatusText}</span>
       </div>
       <div className="hud-divider" aria-hidden="true" />
-      <FlightRadio track={track} enabled={musicEnabled} onToggle={onToggleMusic} className="flight-radio--hud" />
+      <FlightRadio track={track} enabled={musicEnabled} onToggle={onToggleMusic} className="flight-radio--hud" compact />
     </div>
     <div className="hud-key-hints" data-booted={navBooted}>
       <span><kbd>ESC</kbd> Pause</span>

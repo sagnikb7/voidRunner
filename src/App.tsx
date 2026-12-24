@@ -329,19 +329,27 @@ export default function App() {
         </div>
         {error && <p className="message message--error" role="alert">{error}</p>}<div className="sr-only" role="status">{notice}</div>
         {screen === 'mission' && <div className="mission-grid">
-          <section className="panel destination">
-            <WorldArt world={world} />
+          <section className="panel destination" aria-labelledby="destination-name">
+            <WorldArt world={world} showConditions={false} />
             <div className="panel-body">
-              <div className="section-heading">
+              <header className="destination-heading">
+                <p className="label">{world.classification}</p>
+                <h2 id="destination-name">{world.name}</h2>
+              </header>
+              <dl className="destination-specs">
                 <div>
-                  <h2>{world.name}</h2>
+                  <dt className="label">Flight conditions</dt>
+                  <dd>{world.conditions.timeOfDay} <span aria-hidden="true">·</span> {world.conditions.weather}</dd>
                 </div>
-                <span className="tag">{world.kind}</span>
-              </div>
-              <div className="destination-specs">
-                <Metric label="Conditions" value={world.conditions.timeOfDay + ' / ' + world.conditions.weather} />
-                <Metric label="Surface regions" value={world.terrain.regions.join(' / ')} />
-              </div>
+                <div>
+                  <dt className="label">Surface regions</dt>
+                  <dd>
+                    <ul role="list" className="destination-regions">
+                      {world.terrain.regions.map(regionName => <li key={regionName}>{regionName}</li>)}
+                    </ul>
+                  </dd>
+                </div>
+              </dl>
             </div>
           </section>
           <aside className="mission-aside">

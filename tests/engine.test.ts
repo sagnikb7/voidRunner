@@ -244,16 +244,19 @@ console.log('PASS celestial bearings and sky resource teardown');
 
 const defaultsBefore = JSON.stringify(skyDefaults);
 const families = new Map<string, number>();
+const worldNames = new Set<string>();
 for (let seed = 0; seed < 100; seed++) {
   const world = createWorld(seed);
   assert.deepEqual(world, createWorld(seed), 'world code must reproduce all profile parameters');
   assert.equal(parseWorldCode(world.code), seed);
   families.set(world.kind, families.get(world.kind) ?? seed);
+  worldNames.add(world.name);
   assert.ok(world.sky.celestialHaze > 0 && world.sky.hazeDensity > 0);
   assert.equal(world.terrain.colors.length, world.terrain.regions.length);
   assert.equal(world.terrain.forms.length, world.terrain.regions.length);
 }
 assert.equal(families.size, 6, 'seeds must cover all six world families');
+assert.ok(worldNames.size >= 80, '100 world codes should provide a broad variety of destination names');
 assert.equal(JSON.stringify(skyDefaults), defaultsBefore, 'profiles cannot mutate shared defaults');
 assert.equal(parseWorldCode(' ffffffff '), 4294967295);
 for (const code of ['123', 'ZZZZZZZZ', '-0000001', '100000000', '']) assert.equal(parseWorldCode(code), null);

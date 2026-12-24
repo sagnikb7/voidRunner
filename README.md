@@ -46,7 +46,7 @@ Stay below `150 m` altitude (`3×` drain); above `200 m` (`10×` drain), descend
 | [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) | UI tokens, components, HUD/Report layout & responsive rules |
 | [CLAUDE.md](CLAUDE.md) | Contributor index & `src/` file ownership table |
 | [FRONTIER.md](FRONTIER.md) / [TODO.md](TODO.md) | Historical pass notes, caveats & roadmap |
-| [docs/terrain-explorer.html](docs/terrain-explorer.html) | Interactive conceptual world-building guide (light/dark mode) |
+| [docs/terrain-explorer.html](docs/terrain-explorer.html) | Illustrated worldbuilding field guide. Open the file locally or visit `/docs/terrain-explorer.html` on the dev server or Netlify deployment. |
 | [CHANGELOG.md](CHANGELOG.md) | Release and milestone history |
 
 ## Where to Tune (`src/`)

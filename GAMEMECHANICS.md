@@ -6,7 +6,7 @@ Active implementation reference for VoidRunner. Locked rules: [GAME_RULES.md](GA
 **Source:** [WorldProfile.ts](src/engine/WorldProfile.ts)
 
 `createWorld(seed)` normalizes seeds to uint32 (default from `crypto.getRandomValues`) without mutating shared defaults. Eight-char hex codes reproduce the seed, not a saved flight. Four independent XOR streams prevent visual tweaks from shuffling terrain:
-- **Geography/name (`0x7a3c`)**: 6 planet families, name, amplitude/frequency, region scale, celestial layout.
+- **Geography/name (`0x7a3c`)**: 6 planet families, amplitude/frequency, region scale, and celestial layout. Two draws select a family-specific descriptor and landmark for the display name. Display names can repeat across different world codes.
 - **Time/weather (`0x53a9d2`)**: 5 times of day (`Dawn`, `Daylight`, `Golden hour`, `Twilight`, `Night`), 3 weather modes (`Clear`, `High cloud`, `Hazy`), sun direction, clouds, haze.
 - **Sky style (`0x93b67f`)**: 6 tint styles (`Polar blue`, `Amethyst`, `Copper veil`, `Jade haze`, `Saffron dusk`, `Cobalt veil`), cloud scale, ring opacity.
 - **UI globe radius (`0x4b91e7`)**: `getWorldGlobeRadius(seed)` returns `[GLOBE_RADIUS_MIN: 0.66, GLOBE_RADIUS_MAX: 1.06]` for `WorldPreview` (Mission & Flight Report) without affecting `createWorld(seed)` or `HeroPlanet`.

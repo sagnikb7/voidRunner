@@ -20,13 +20,41 @@ export interface WorldProfile {
 }
 
 const families = [
-  { kind: 'desert', classification: 'Arid terrestrial', names: ['Kepler', 'Solis', 'Ardent'], description: 'Wind-shaped basins give way to sandstone shelves and deeply eroded ridges.', atmosphereLabel: 'Suspended mineral dust', colors: ['#b99269', '#ac7151', '#805b50'], regions: ['Dune basin', 'Sandstone shelf', 'Eroded ridge'], forms: ['plain', 'hills', 'ridge'], zenith: '#192a4e', middle: '#73677f', horizon: '#c2957c', ground: '#7c6975', light: '#ffdab5', amplitude: 1.0, frequency: 0.85, haze: 0.0035 },
-  { kind: 'ice', classification: 'Glacial terrestrial', names: ['Nivalis', 'Boreal', 'Iskra'], description: 'Broad ice fields meet fractured escarpments beneath a cold, thin atmosphere.', atmosphereLabel: 'Thin ice-crystal haze', colors: ['#b8cbd1', '#8eafbc', '#6c869f'], regions: ['Ice field', 'Fractured shelf', 'Glacial ridge'], forms: ['plain', 'hills', 'ridge'], zenith: '#0c2546', middle: '#4c7e99', horizon: '#a3c2c9', ground: '#6a8a9b', light: '#edf1df', amplitude: 1.2, frequency: 1.1, haze: 0.003 },
-  { kind: 'volcanic', classification: 'Volcanic terrestrial', names: ['Vesper', 'Cinder', 'Obsidian'], description: 'Ancient calderas, basalt terraces and serrated peaks emerge through copper haze.', atmosphereLabel: 'Dense silicate haze', colors: ['#82726a', '#685954', '#9d6950'], regions: ['Caldera floor', 'Basalt terrace', 'Volcanic ridge'], forms: ['plain', 'hills', 'ridge'], zenith: '#241d39', middle: '#765568', horizon: '#b67f67', ground: '#70535e', light: '#ffc49c', amplitude: 1.25, frequency: 0.9, haze: 0.004 },
-  { kind: 'mineral', classification: 'Mineral terrestrial', names: ['Aster', 'Serein', 'Ione'], description: 'Pale salt pans and mineral-stained badlands stretch beneath a mineral-rich atmosphere.', atmosphereLabel: 'Fine saline aerosol', colors: ['#c4bbad', '#a48f9d', '#82798e'], regions: ['Salt basin', 'Mineral badlands', 'Weathered highland'], forms: ['plain', 'hills', 'ridge'], zenith: '#212443', middle: '#716c91', horizon: '#b4a0b0', ground: '#7b748e', light: '#f5d8c5', amplitude: 0.95, frequency: 1.0, haze: 0.0034 },
-  { kind: 'canyon', classification: 'Red-rock terrestrial', names: ['Meridian', 'Cairn', 'Saffron'], description: 'Stratified terracotta mesas drop into wind-scoured chasms and oxidized iron flats.', atmosphereLabel: 'Warm iron-oxide dust', colors: ['#c98f6c', '#a95e43', '#753d34'], regions: ['Red flat', 'Mesa terrace', 'Chasm rim'], forms: ['plain', 'hills', 'ridge'], zenith: '#21294a', middle: '#7e6374', horizon: '#cfa084', ground: '#7f5852', light: '#ffd4a6', amplitude: 1.15, frequency: 0.95, haze: 0.0036 },
-  { kind: 'tundra', classification: 'Boreal terrestrial', names: ['Kestrel', 'Valkyr', 'Oslo'], description: 'Lichen-swept highland moors rise toward frost-rimmed granite escarpments.', atmosphereLabel: 'Crisp sub-arctic mist', colors: ['#778778', '#586968', '#98a6a2'], regions: ['Lichen moor', 'Slate highland', 'Granite crag'], forms: ['plain', 'hills', 'ridge'], zenith: '#122642', middle: '#4f7688', horizon: '#9fb8be', ground: '#5c7278', light: '#eef3e6', amplitude: 1.08, frequency: 1.05, haze: 0.0031 },
+  { kind: 'desert', classification: 'Arid terrestrial', description: 'Wind-shaped basins give way to sandstone shelves and deeply eroded ridges.', atmosphereLabel: 'Suspended mineral dust', colors: ['#b99269', '#ac7151', '#805b50'], regions: ['Dune basin', 'Sandstone shelf', 'Eroded ridge'], forms: ['plain', 'hills', 'ridge'], zenith: '#192a4e', middle: '#73677f', horizon: '#c2957c', ground: '#7c6975', light: '#ffdab5', amplitude: 1.0, frequency: 0.85, haze: 0.0035 },
+  { kind: 'ice', classification: 'Glacial terrestrial', description: 'Broad ice fields meet fractured escarpments beneath a cold, thin atmosphere.', atmosphereLabel: 'Thin ice-crystal haze', colors: ['#b8cbd1', '#8eafbc', '#6c869f'], regions: ['Ice field', 'Fractured shelf', 'Glacial ridge'], forms: ['plain', 'hills', 'ridge'], zenith: '#0c2546', middle: '#4c7e99', horizon: '#a3c2c9', ground: '#6a8a9b', light: '#edf1df', amplitude: 1.2, frequency: 1.1, haze: 0.003 },
+  { kind: 'volcanic', classification: 'Volcanic terrestrial', description: 'Ancient calderas, basalt terraces and serrated peaks emerge through copper haze.', atmosphereLabel: 'Dense silicate haze', colors: ['#82726a', '#685954', '#9d6950'], regions: ['Caldera floor', 'Basalt terrace', 'Volcanic ridge'], forms: ['plain', 'hills', 'ridge'], zenith: '#241d39', middle: '#765568', horizon: '#b67f67', ground: '#70535e', light: '#ffc49c', amplitude: 1.25, frequency: 0.9, haze: 0.004 },
+  { kind: 'mineral', classification: 'Mineral terrestrial', description: 'Pale salt pans and mineral-stained badlands stretch beneath a mineral-rich atmosphere.', atmosphereLabel: 'Fine saline aerosol', colors: ['#c4bbad', '#a48f9d', '#82798e'], regions: ['Salt basin', 'Mineral badlands', 'Weathered highland'], forms: ['plain', 'hills', 'ridge'], zenith: '#212443', middle: '#716c91', horizon: '#b4a0b0', ground: '#7b748e', light: '#f5d8c5', amplitude: 0.95, frequency: 1.0, haze: 0.0034 },
+  { kind: 'canyon', classification: 'Red-rock terrestrial', description: 'Stratified terracotta mesas drop into wind-scoured chasms and oxidized iron flats.', atmosphereLabel: 'Warm iron-oxide dust', colors: ['#c98f6c', '#a95e43', '#753d34'], regions: ['Red flat', 'Mesa terrace', 'Chasm rim'], forms: ['plain', 'hills', 'ridge'], zenith: '#21294a', middle: '#7e6374', horizon: '#cfa084', ground: '#7f5852', light: '#ffd4a6', amplitude: 1.15, frequency: 0.95, haze: 0.0036 },
+  { kind: 'tundra', classification: 'Boreal terrestrial', description: 'Lichen-swept highland moors rise toward frost-rimmed granite escarpments.', atmosphereLabel: 'Crisp sub-arctic mist', colors: ['#778778', '#586968', '#98a6a2'], regions: ['Lichen moor', 'Slate highland', 'Granite crag'], forms: ['plain', 'hills', 'ridge'], zenith: '#122642', middle: '#4f7688', horizon: '#9fb8be', ground: '#5c7278', light: '#eef3e6', amplitude: 1.08, frequency: 1.05, haze: 0.0031 },
 ] as const;
+
+// Pilot-style names pair a familiar detail with a landmark or impression from that family.
+const worldNameWords = {
+  desert: {
+    descriptors: ['Saffron', 'Gilded', 'Silken', 'Sunstruck', 'Amber', 'Dune', 'Sirocco', 'Mirage', 'Ocher', 'Sundown'],
+    landmarks: ['Drift', 'Meridian', 'Sea', 'Exile', 'Frontier', 'Pass', 'Vault', 'Wakes', 'Crossing', 'Horizon'],
+  },
+  ice: {
+    descriptors: ['Boreal', 'Pale', 'Glacial', 'White', 'Frozen', 'Frost', 'Glass', 'Arctic', 'Rime', 'Polar'],
+    landmarks: ['Crown', 'Silence', 'Spire', 'Fathom', 'Wake', 'Threshold', 'Veil', 'Cathedral', 'Divide', 'Hush'],
+  },
+  volcanic: {
+    descriptors: ['Cinder', 'Obsidian', 'Basalt', 'Ember', 'Searing', 'Brazen', 'Smoldering', 'Scoria', 'Charred', 'Molten'],
+    landmarks: ['Anvil', 'Choir', 'Crucible', 'Gate', 'Heart', 'Abyss', 'Foundry', 'Storm', 'Crown', 'Bastion'],
+  },
+  mineral: {
+    descriptors: ['Quartz', 'Opal', 'Selenite', 'Calcite', 'Salt', 'Mica', 'Amethyst', 'Ivory', 'Luminous', 'Silver'],
+    landmarks: ['Basin', 'Reach', 'Garden', 'Archive', 'Sea', 'Palace', 'Labyrinth', 'Vault', 'Mirror', 'Frontier'],
+  },
+  canyon: {
+    descriptors: ['Vermilion', 'Rust', 'Iron', 'Hollow', 'Copper', 'Red', 'Ochre', 'Broken', 'Sienna', 'Terracotta'],
+    landmarks: ['Scar', 'Citadel', 'Rift', 'Labyrinth', 'Cleft', 'Sentinel', 'Steps', 'Rampart', 'Temple', 'Chasm'],
+  },
+  tundra: {
+    descriptors: ['Slate', 'Moss', 'Verdigris', 'Lichen', 'Granite', 'Mist', 'Grey', 'Pale', 'Windward', 'Kestrel'],
+    landmarks: ['Heath', 'Highlands', 'Haven', 'Watch', 'Headland', 'Basin', 'Moor', 'Frontier', 'Break', 'Bluffs'],
+  },
+} as const satisfies Record<WorldKind, { descriptors: readonly string[]; landmarks: readonly string[] }>;
 
 export const GLOBE_RADIUS_MIN = 0.66;
 export const GLOBE_RADIUS_MAX = 1.06;
@@ -64,9 +92,13 @@ export function createWorld(seed: number = newWorldSeed()): WorldProfile {
   sky.planet.highColor = family.kind === 'ice' ? '#d5b28e' : '#c4b5a6';
   sky.moon.position = [-side * (420 + random() * 250), 220 + random() * 300, 2020];
   sky.moon.radius = 35 + random() * 35;
+  // Keep the two name rolls here so existing world codes retain their geography and sky.
+  const { descriptors, landmarks } = worldNameWords[family.kind];
+  const descriptor = descriptors[Math.floor(random() * descriptors.length)];
+  const landmark = landmarks[Math.floor(random() * landmarks.length)];
   return varySky({
     version: 1, seed: normalized, code: normalized.toString(16).padStart(8, '0').toUpperCase(),
-    name: `${family.names[Math.floor(random() * family.names.length)]} ${10 + Math.floor(random() * 89)}`,
+    name: `${descriptor} ${landmark}`,
     kind: family.kind, classification: family.classification, description: family.description, atmosphereLabel: family.atmosphereLabel,
     terrain: { amplitude: family.amplitude * (0.88 + random() * 0.24), frequency: family.frequency * (0.85 + random() * 0.3), regionScale: 0.00045 + random() * 0.00018, colors: [...family.colors], regions: [...family.regions], forms: [...family.forms] },
     sky: { ...sky, celestialHaze: family.kind === 'ice' ? 0.82 : 0.98 + random() * 0.12, rings: random() > 0.22 },

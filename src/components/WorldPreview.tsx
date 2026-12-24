@@ -15,7 +15,7 @@ void main() { vPoint=position; vNormal=normalize(mat3(modelMatrix)*normal);
 vec4 world=modelMatrix*vec4(position,1.0); vWorld=world.xyz; gl_Position=projectionMatrix*viewMatrix*world; }`;
 
 /** Lightweight illustrative globe, not a spherical map of the infinite flight heightfield. */
-export function WorldPreview({ world }: { world: WorldProfile }) {
+export function WorldPreview({ world, showConditions = true }: { world: WorldProfile; showConditions?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const pausedRef = useRef(false);
   const syncRef = useRef<(() => void) | null>(null);
@@ -142,7 +142,7 @@ export function WorldPreview({ world }: { world: WorldProfile }) {
     <div className="atmosphere-preview" aria-hidden="true" style={{ background: atmosphereBackground(world) }} />
     <div className="planet-preview" ref={host} role="img" aria-label={`${world.name}: illustrative globe, ${world.conditions.timeOfDay.toLowerCase()}, ${world.conditions.weather.toLowerCase()}`} />
     {failed && <div className="planet-fallback" aria-hidden="true" style={{ width: fallbackSize, height: 'auto', background: `radial-gradient(circle at 30% 25%, ${world.terrain.colors[0]}, ${world.terrain.colors[2]} 60%, #101820)` }} />}
-    <span className="art-coordinate">{world.conditions.timeOfDay} / {world.conditions.weather}</span>
+    {showConditions && <span className="art-coordinate">{world.conditions.timeOfDay} / {world.conditions.weather}</span>}
     {failed && <span className="art-caption">Static preview</span>}
     {!failed && <button className="preview-motion" type="button" disabled={reduced} aria-pressed={paused || reduced} onClick={() => {
       const next = !paused; pausedRef.current = next; setPaused(next); syncRef.current?.();
