@@ -5,7 +5,10 @@ export interface Upgrades {
   accentColor: string;    // Hex color string (accent)
 }
 
-export type CrestIconId = 'scout' | 'compass' | 'orbit' | 'zap' | 'flame' | 'mountain' | 'radar' | 'shield';
+export type CrestIconId =
+  | 'scout' | 'compass' | 'orbit' | 'zap' | 'flame' | 'mountain' | 'radar' | 'shield'
+  | 'rocket' | 'plane' | 'navigation' | 'telescope' | 'star' | 'moon' | 'sun' | 'globe'
+  | 'hexagon' | 'diamond' | 'crosshair' | 'wind' | 'sparkles' | 'anchor' | 'satellite' | 'layers';
 
 export interface PilotCrestData {
   icon: CrestIconId;
@@ -22,7 +25,11 @@ export interface UserData {
   hangarVisited?: boolean;
 }
 
-export const CREST_ICONS: CrestIconId[] = ['scout', 'compass', 'orbit', 'zap', 'flame', 'mountain', 'radar', 'shield'];
+export const CREST_ICONS: CrestIconId[] = [
+  'scout', 'compass', 'orbit', 'zap', 'flame', 'mountain', 'radar', 'shield',
+  'rocket', 'plane', 'navigation', 'telescope', 'star', 'moon', 'sun', 'globe',
+  'hexagon', 'diamond', 'crosshair', 'wind', 'sparkles', 'anchor', 'satellite', 'layers',
+];
 export const CREST_PALETTES: { bg: string; fg: string; ring: string }[] = [
   { bg: '#162c40', fg: '#7cc8f0', ring: '#4f96bf' },
   { bg: '#2f1c1e', fg: '#f08a7c', ring: '#c25447' },
@@ -36,6 +43,14 @@ export const CREST_PALETTES: { bg: string; fg: string; ring: string }[] = [
   { bg: '#1e2818', fg: '#b5d97c', ring: '#7ca345' },
   { bg: '#281d18', fg: '#e8c4a0', ring: '#b38b66' },
   { bg: '#151e2b', fg: '#9ec5ff', ring: '#5c8ad1' },
+  { bg: '#2c1722', fg: '#f28bb2', ring: '#c4527e' },
+  { bg: '#172924', fg: '#6be3c8', ring: '#3aa892' },
+  { bg: '#292214', fg: '#f5dc7f', ring: '#c7aa40' },
+  { bg: '#1b1d30', fg: '#8eb2f5', ring: '#5276bf' },
+  { bg: '#291a16', fg: '#eb7d5c', ring: '#bd5033' },
+  { bg: '#1c292b', fg: '#b8e0d2', ring: '#6ea897' },
+  { bg: '#2a1d2e', fg: '#c8a2f2', ring: '#9267bd' },
+  { bg: '#222428', fg: '#f0b884', ring: '#ba7e48' },
 ];
 
 function hashSeed(input: string): number {
@@ -68,6 +83,7 @@ function validCrest(raw: unknown, username: string): PilotCrestData {
 
 const STORAGE_KEY = 'flight_sim_users';
 const CURRENT_USER_KEY = 'flight_sim_current_user';
+const INVERT_WS_PITCH_KEY = 'flight_sim_invert_ws_pitch';
 const SEAL_KEY = 'VR-S01::7f3c91a4e2b8::voidrunner';
 const memory: Record<string, string> = Object.create(null);
 
@@ -214,5 +230,9 @@ export const PersistenceService = {
 
   logout: () => {
     PersistenceService.setCurrentUser(null);
-  }
+  },
+
+  getInvertWSPitch: (): boolean => read(INVERT_WS_PITCH_KEY) === '1',
+
+  setInvertWSPitch: (enabled: boolean): void => write(INVERT_WS_PITCH_KEY, enabled ? '1' : '0')
 };

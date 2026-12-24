@@ -23,10 +23,17 @@ const INITIAL_SANDBOX_STATS: SandboxStats = {
  * Crash-free open-space orbital test range shown during new pilot onboarding
  * (and optionally replayable from the Flight manual).
  */
-export function FlightSandbox({ upgrades, onExit }: { upgrades: Upgrades; onExit: () => void }) {
+export function FlightSandbox({ upgrades, invertWSPitch = false, onExit }: { upgrades: Upgrades; invertWSPitch?: boolean; onExit: () => void }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const engineRef = useRef<SandboxEngine | null>(null);
+  const invertRef = useRef(invertWSPitch);
+  invertRef.current = invertWSPitch;
   const [stats, setStats] = useState<SandboxStats>(INITIAL_SANDBOX_STATS);
   const [webglError, setWebglError] = useState(false);
+
+  useEffect(() => {
+    engineRef.current?.setInvertWSPitch(invertWSPitch);
+  }, [invertWSPitch]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -38,7 +45,8 @@ export function FlightSandbox({ upgrades, onExit }: { upgrades: Upgrades; onExit
     const start = () => {
       if (disposed) return;
       try {
-        engine = new SandboxEngine(el, upgrades);
+        engine = new SandboxEngine(el, upgrades, { invertWSPitch: invertRef.current });
+        engineRef.current = engine;
         engine.onUpdateStats = (next) => {
           if (!disposed) setStats(next);
         };
@@ -59,6 +67,7 @@ export function FlightSandbox({ upgrades, onExit }: { upgrades: Upgrades; onExit
       disposed = true;
       cancelAnimationFrame(boot);
       cancelAnimationFrame(frame);
+      if (engineRef.current === engine) engineRef.current = null;
       engine?.dispose();
     };
   }, [upgrades]);

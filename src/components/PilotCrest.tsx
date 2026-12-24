@@ -1,5 +1,9 @@
 import React from 'react';
-import { Compass, Orbit, Zap, Flame, Mountain, Radar, Shield } from 'lucide-react';
+import {
+  Compass, Orbit, Zap, Flame, Mountain, Radar, Shield,
+  Rocket, Plane, Navigation, Telescope, Star, Moon, Sun, Globe,
+  Hexagon, Diamond, Crosshair, Wind, Sparkles, Anchor, Satellite, Layers,
+} from 'lucide-react';
 import type { PilotCrestData, CrestIconId } from '../engine/PersistenceService';
 
 function CrestGlyph({ icon, size }: { icon: CrestIconId; size: number }) {
@@ -20,6 +24,22 @@ function CrestGlyph({ icon, size }: { icon: CrestIconId; size: number }) {
     case 'mountain': return <Mountain size={size} strokeWidth={strokeWidth} aria-hidden="true" />;
     case 'radar': return <Radar size={size} strokeWidth={strokeWidth} aria-hidden="true" />;
     case 'shield': return <Shield size={size} strokeWidth={strokeWidth} aria-hidden="true" />;
+    case 'rocket': return <Rocket size={size} strokeWidth={strokeWidth} aria-hidden="true" />;
+    case 'plane': return <Plane size={size} strokeWidth={strokeWidth} aria-hidden="true" />;
+    case 'navigation': return <Navigation size={size} strokeWidth={strokeWidth} aria-hidden="true" />;
+    case 'telescope': return <Telescope size={size} strokeWidth={strokeWidth} aria-hidden="true" />;
+    case 'star': return <Star size={size} strokeWidth={strokeWidth} aria-hidden="true" />;
+    case 'moon': return <Moon size={size} strokeWidth={strokeWidth} aria-hidden="true" />;
+    case 'sun': return <Sun size={size} strokeWidth={strokeWidth} aria-hidden="true" />;
+    case 'globe': return <Globe size={size} strokeWidth={strokeWidth} aria-hidden="true" />;
+    case 'hexagon': return <Hexagon size={size} strokeWidth={strokeWidth} aria-hidden="true" />;
+    case 'diamond': return <Diamond size={size} strokeWidth={strokeWidth} aria-hidden="true" />;
+    case 'crosshair': return <Crosshair size={size} strokeWidth={strokeWidth} aria-hidden="true" />;
+    case 'wind': return <Wind size={size} strokeWidth={strokeWidth} aria-hidden="true" />;
+    case 'sparkles': return <Sparkles size={size} strokeWidth={strokeWidth} aria-hidden="true" />;
+    case 'anchor': return <Anchor size={size} strokeWidth={strokeWidth} aria-hidden="true" />;
+    case 'satellite': return <Satellite size={size} strokeWidth={strokeWidth} aria-hidden="true" />;
+    case 'layers': return <Layers size={size} strokeWidth={strokeWidth} aria-hidden="true" />;
   }
 }
 

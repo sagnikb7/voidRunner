@@ -1,59 +1,47 @@
-# Roadmap and release checks
+# Roadmap & Release Checks
 
-Current implemented behavior: [GAMEMECHANICS.md](GAMEMECHANICS.md). Engine limitations: [FRONTIER.md](FRONTIER.md). UI extension rules: [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md).
+Current behavior: [GAMEMECHANICS.md](GAMEMECHANICS.md) · Locked rules: [GAME_RULES.md](GAME_RULES.md) · Caveats: [FRONTIER.md](FRONTIER.md) · UI rules: [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md).
 
-## Next gameplay experiment: asteroid shooting
+## Exploratory Next Slice: Asteroid Shooting
+Not yet implemented or committed; enemies are not required.
+- [ ] Independent weapon module: fire rate, projectile speed/lifetime, muzzle offsets, heat, damage.
+- [ ] Fire toward the existing boresight convergence point with restrained hit visual/audio feedback.
+- [ ] Pooled asteroid field, swept projectile collision, and low-poly fragments.
+- [ ] Playtest shooting before deciding whether fuel remains, becomes optional, or yields to heat.
+- [ ] Define hull damage deliberately if needed; restore health UI/reinforcement sales only when damage exists.
 
-The direction is exploratory: gunning action against asteroids may replace or supplement the plasma-survival loop. Enemies are not required. These are proposals, not implemented features or a fixed commitment.
+*Deferred*: eco-mode fuel regeneration, cosmic mines.
 
-- [ ] Add an independent weapon module: fire rate, projectile speed/lifetime, muzzle offsets, heat and damage.
-- [ ] Fire toward the existing boresight convergence point; give hits restrained visual/audio feedback.
-- [ ] Add a bounded/pool-managed asteroid field, swept projectile collision and low-poly fragments.
-- [ ] Playtest shooting before deciding whether fuel stays, becomes optional, or is replaced by heat/another resource.
-- [ ] Define hull damage/collision deliberately if needed. Restore health UI and reinforcement purchases only when damage actually exists.
+## Release Readiness
+- [ ] Profile chunk streaming & rendering on representative devices; evaluate workers if stalls persist.
+- [ ] Code-split the large Three.js bundle; measure first-load cost.
+- [ ] Cross-browser WebGL & native dialog checks (Chrome, Safari, Firefox).
+- [ ] Commit repeatable automated browser smoke tests (`npm test` is CPU-only).
+- [ ] Extend keyboard, focus, contrast, and screen-reader audits; add full reduced-camera-motion flight option.
+- [ ] Long-session resource-leak stress tests (repeated launches, crashes, previews, profile switches).
+- [ ] Audit remaining frame-dependent FX and altitude/collection timing (fixed-step flight is not full-game replay).
+- [ ] Define explicit world-code migration/version policy before changing released generator rules.
+- [ ] Optional favorite world codes; currently users keep codes manually.
+- [ ] Consider remappable keys and gamepad/touch flight controls if target platforms expand.
 
-Eco-mode fuel regeneration and cosmic mines are deferred ideas, not current high-priority requirements.
+## Conditional Maintenance
+- [ ] Stress-test tower approach scoring on extreme terrain; replace fallback with full reachability solve if needed.
+- [ ] Revise high-altitude warning copy when `fuel.enabled === false` so it stops citing inactive plasma drain.
+- [ ] Remove/deprecate unused legacy biome/canyon/palette/timing settings and unimported legacy CSS after checking references.
+- [ ] Add swept/full-hull collision if narrow obstacles enter scope (current collision samples center + `±7.8` wingtips; rocks are decorative).
+- [ ] Validate storage-denied / corrupt-save flows in browsers; consider profile export/import.
 
-## Release readiness
+## Completed Foundation
+- [x] **World-building guide**: Upgraded `docs/terrain-explorer.html` in place with light/dark mode covering terrain, corridor, craters, rocks, surface materials/downwash, sky/clouds, stars, planets/rings/moon, lighting/IBL, and plasma towers.
+- [x] **Clean dorsal spine (M2)**: Removed protruding `ventGeo` and buried `trimGeo` behind the cockpit in `ShipModel.ts`.
+- [x] **Invert W/S pitch (M4)**: Persisted toggle (`flight_sim_invert_ws_pitch`), Arrows stay fixed, live sync to `GameEngine` & `SandboxEngine`.
+- [x] **Seed-based planet globes (M5)**: Independent `0x4b91e7` stream scaling `WorldPreview` `[0.66, 1.06]` (`HeroPlanet` unchanged).
+- [x] **Departure corridor & ground effects**: Flat `+Z` runway past `3.6 s` cloud-break drop, `SurfaceMaterials` registry & single-pool `GroundEffectParticles` spray.
+- [x] **Tactical NOS capacitor & crests**: `3.5 s` burst / `10.0 s` proportional recharge / `35%` overheat lockout; 24-icon × 20-palette `PilotCrest`.
+- [x] **1:1 calibrated economy & speed**: `forwardScale: 0.0135`, `boostDrainMultiplier: 3.4`, `250 + round(350 × precision)` tower payouts, 5-tier geometric Hangar upgrade curve.
+- [x] **Orbital flight sandbox**: Interactive onboarding flight sandbox (`SandboxEngine` / `FlightSandbox`).
+- [x] **Destructive crashes & procedural audio**: `deformImpact` craters, `CrashEffect`, `BoostSound`, `RechargeSound`, lazy-loaded dual-deck Flight Radio (`space` / `synthwave`).
+- [x] **6-family worlds & lighting**: `desert`, `ice`, `volcanic`, `mineral`, `canyon`, `tundra`; 5 times of day, 3 weather modes, 6 sky styles, `MOOD_RIGS` 3-point lighting, nocturnal planetlight & PMREM sky IBL.
+- [x] **UI & flight foundation**: Square borderless design system, `VOIDRUNNER` branding, locked homepage hero + `HeroPlanet`, orbitable Hangar, 6 light aerospace liveries, black-box Flight Report, 120 Hz fixed-step flight, swept plasma towers, `10 Hz`/`5 Hz` HUD + compass radar, sealed v1 local saves, and TDD invariant suite.
 
-- [ ] Profile chunk generation and rendering on representative devices; evaluate workers if main-thread streaming stalls persist.
-- [ ] Split the large rendering bundle where useful; measure first-load cost rather than only suppressing the warning.
-- [ ] Validate WebGL rendering and native-dialog interactions across Chrome, Safari and Firefox.
-- [ ] Add repeatable browser smoke tests to the repository; current `npm test` covers engine logic, not UI/shader compilation.
-- [ ] Extend keyboard, focus, contrast and screen-reader testing. Add a full reduced-camera-motion flight setting.
-- [ ] Run long-session resource tests across repeated launches, crashes, previews and profile switches.
-- [ ] Calibrate displayed airspeed against world movement if physical units become important.
-- [ ] Audit remaining render-frame-dependent effects and altitude/collection timing; fixed-step flight is not deterministic full-game replay.
-- [ ] Make world-code compatibility an explicit migration/version policy before changing released generation rules.
-- [ ] Consider saving favorite world codes; currently users must retain codes themselves.
-- [ ] Add first-flight contextual onboarding. The reusable flight manual exists, but it is not automatically shown on first login.
-- [ ] Consider remappable keys and gamepad/touch flight controls if those platforms enter scope.
-
-## Conditional maintenance
-
-- [ ] Playtest sampled tower approach scoring across extreme terrain and speed; replace least-penalty fallback with a full reachability solution if needed.
-- [x] Normalize the fuel percentage passed to recharge spawning; restore one-shot tower collection with swept checks and terrain-aware site selection.
-- [ ] When fuel is disabled, revise high-altitude warning copy so it does not describe inactive plasma drain.
-- [ ] Remove or clearly deprecate unused legacy biome/canyon/palette/timing settings and old CSS after checking downstream references.
-- [ ] Add swept/full-hull collision if narrow obstacles demand it. Current terrain collision samples center and wing tips; rocks are decorative.
-- [ ] Validate storage-denied/corrupt-save behavior in browsers and decide whether users need export/import of local profiles.
-
-## Completed foundation
-
-- [x] Fit mission/hangar/report to desktop viewport space and add an animated, atmosphere-aware destination globe with pause/reduced-motion support.
-
-- [x] Separate Shift boost and Space airbrake from W/S pitch; stable 120 Hz flight stepping and sustained bank turns.
-- [x] Reduce nose dip and camera shake; retain further device/playtest tuning as a release check.
-- [x] Correct wing normals/roots and animate control surfaces.
-- [x] Add projected flight marker; it is not yet a weapon.
-- [x] Add seeded world families, spatial regions, triangle-matched terrain queries and bounded streaming.
-- [x] Add haze-softened distant planets/rings/moon with coordinated sky and sunlight.
-- [x] Vary seeded time of day, weather, cloud formations and sun direction independently of terrain; preserve same-code retry conditions.
-- [x] Rewrite pilot access, mission, hangar, HUD, pause, manual and report using shared design tokens/components.
-- [x] Add same-world retry, validated world-code loading and explicit new-destination selection.
-- [x] Add accessible equal-square finish swatches and scout flight study with manual orbit/reset and pause/reduced motion.
-- [x] Explain upgrade cost/affordability/max state; remove ineffective hull upgrades from sale.
-- [x] Preserve local saves, validate persisted data and guard one-time credit banking.
-- [x] Add engine regression tests and perform isolated Chrome UI/shader smoke checks.
-
-The earlier generic HUD-alignment, wing-gap, flap-animation and reopenable-help tasks are superseded by the implemented overhaul. No switch to `Spaceship.glb` is planned; the procedural model remains active.
+No switch to `Spaceship.glb` is planned; the procedural Scout / 01 remains active.

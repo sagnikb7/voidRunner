@@ -1,12 +1,64 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { TriangleAlert, Gauge, Zap, Radio, Volume2, VolumeX } from 'lucide-react';
+import { TriangleAlert, OctagonAlert, Gauge, Atom, Flame, Radio, Volume2, VolumeX } from 'lucide-react';
 import { CONFIG } from '../engine/constants';
 import type { GameStats } from '../engine/GameEngine';
 import type { RadioTrack } from '../engine/MusicManager';
 
-export function FlightWarning({ warning, motion }: { warning: string; motion: boolean }) {
-  const message = warning.startsWith('PULL UP') ? 'Pull up' : warning.startsWith('PULL BACK') ? 'Descend now' : warning.includes('HIGH ALTITUDE') ? 'High altitude · descend' : warning;
-  return <div className="flight-warning" data-motion={motion} role="status" aria-atomic="true">{message && <><TriangleAlert size={17} aria-hidden="true" /><span>{message}</span></>}</div>;
+type AlertItem = { id: string; tone: 'danger' | 'warning'; text: string };
+
+function buildFlightAlerts(warning: string, stats?: GameStats): AlertItem[] {
+  const alerts: AlertItem[] = [];
+  if (warning) {
+    if (warning.startsWith('PULL UP')) {
+      alerts.push({ id: 'pull-up', tone: 'danger', text: 'Pull up' });
+    } else if (warning.startsWith('PULL BACK')) {
+      const secMatch = warning.match(/(\d+(?:\.\d+)?s)/);
+      alerts.push({ id: 'descend', tone: 'danger', text: secMatch ? `Descend now · ${secMatch[1]}` : 'Descend now' });
+    } else if (warning.includes('HIGH ALTITUDE')) {
+      alerts.push({ id: 'high-alt', tone: 'warning', text: 'High altitude · 3× drain' });
+    } else {
+      alerts.push({ id: 'generic', tone: 'danger', text: warning });
+    }
+  }
+  if (stats && !stats.isCrashing && stats.entryProgress >= 0.72) {
+    const reservePct = Math.round(Math.max(0, Math.min(100, (stats.fuel / Math.max(1, stats.maxFuel)) * 100)));
+    if (reservePct <= 10) {
+      alerts.push({ id: 'plasma-crit', tone: 'danger', text: `Plasma critical · ${reservePct}%` });
+    } else if (reservePct <= 25) {
+      alerts.push({ id: 'plasma-low', tone: 'warning', text: `Plasma low · ${reservePct}%` });
+    }
+    if (stats.tower?.active && stats.tower.expiring) {
+      alerts.push({ id: 'tower-exp', tone: 'warning', text: 'Tower expiring' });
+    }
+  }
+  // Danger alerts always lead; yellow advisories stream neatly beneath when overlapping.
+  alerts.sort((a, b) => (a.tone === b.tone ? 0 : a.tone === 'danger' ? -1 : 1));
+  return alerts;
+}
+
+export function FlightWarning({ warning, stats, motion }: { warning: string; stats?: GameStats; motion: boolean }) {
+  const alerts = buildFlightAlerts(warning, stats);
+  const primary = alerts[0];
+  const secondary = alerts[1];
+  return (
+    <div className="flight-warning" data-motion={motion} data-tone={primary?.tone ?? 'none'} role="status" aria-atomic="true">
+      {primary && (
+        <>
+          <div className="flight-alert" data-tone={primary.tone}>
+            {primary.tone === 'danger'
+              ? <OctagonAlert size={14} strokeWidth={1.85} aria-hidden="true" />
+              : <TriangleAlert size={14} strokeWidth={1.85} aria-hidden="true" />}
+            <span>{primary.text}</span>
+          </div>
+          {secondary && (
+            <div className="flight-alert flight-alert--secondary" data-tone={secondary.tone}>
+              <span>{secondary.text}</span>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
 }
 
 export function FlightRadio({ track, enabled, onToggle, className = '' }: {
@@ -16,13 +68,13 @@ export function FlightRadio({ track, enabled, onToggle, className = '' }: {
   className?: string;
 }) {
   return <div className={`flight-radio ${className}`.trim()} role="group" aria-label="Flight radio">
-    <Radio size={17} aria-hidden="true" />
+    <Radio size={15} strokeWidth={1.65} aria-hidden="true" />
     <div className="flight-radio__copy">
       <span className="flight-radio__status">{enabled ? 'Flight radio · On' : 'Flight radio · Off'}</span>
       <strong title={track?.title ?? 'Selecting a track'} aria-live="polite" aria-atomic="true">{track?.title ?? 'Selecting a track'}</strong>
     </div>
     <button type="button" className="flight-radio__toggle" aria-label={enabled ? 'Turn music off' : 'Turn music on'} title={enabled ? 'Turn music off' : 'Turn music on'} aria-pressed={enabled} onClick={onToggle}>
-      {enabled ? <Volume2 size={17} aria-hidden="true" /> : <VolumeX size={17} aria-hidden="true" />}
+      {enabled ? <Volume2 size={15} strokeWidth={1.65} aria-hidden="true" /> : <VolumeX size={15} strokeWidth={1.65} aria-hidden="true" />}
     </button>
   </div>;
 }
@@ -161,13 +213,23 @@ export function FlightHUD({ stats, fuelEnabled, track, musicEnabled, onToggleMus
       ? 'warn'
       : 'safe';
   const reservePct = Math.round(reserve * 100);
+  const nos = stats.nos ?? { charge: 1, active: false, overheated: false, cooldownSeconds: 0 };
+  const nosPct = Math.round(Math.max(0, Math.min(1, nos.charge)) * 100);
+  const nosState = nos.overheated ? 'overheated' : nos.active ? 'active' : nos.charge < 0.995 ? 'cooling' : 'ready';
+  const nosStatusText = nos.overheated
+    ? `Overheat ${Math.max(0.1, (CONFIG.nos.overheatUnlockFraction - nos.charge) * CONFIG.nos.fullCooldownSeconds).toFixed(1)}s`
+    : nos.active
+      ? 'Engaged'
+      : nos.charge < 0.995
+        ? `Cooling ${nos.cooldownSeconds.toFixed(1)}s`
+        : 'Ready';
   const navBooted = stats.entryProgress >= 0.44;
   const sysBooted = stats.entryProgress >= 0.72;
   const distanceLabel = stats.dist >= 1000 ? `${(stats.dist / 1000).toFixed(1)} km` : `${Math.round(stats.dist)} m`;
   return <section className="flight-deck" aria-label="Flight instruments">
     <div className="hud-pod hud-navigation" data-booted={navBooted}>
       <div className="hud-speed">
-        <span className="hud-label hud-label--icon"><Gauge aria-hidden="true" />Airspeed</span>
+        <span className="hud-label hud-label--icon"><Gauge strokeWidth={1.7} aria-hidden="true" />Airspeed</span>
         <div className="hud-speed__value"><strong>{speed}</strong><small>km/h</small></div>
         <div className="hud-altitude" data-alt-zone={altZone}>
           <span>Alt</span>
@@ -192,13 +254,24 @@ export function FlightHUD({ stats, fuelEnabled, track, musicEnabled, onToggleMus
     <div className="hud-pod hud-systems" data-booted={sysBooted}>
       {fuelEnabled && <div className="hud-reserve" data-low={reserve <= .25}>
         <div className="hud-row-head">
-          <span className="hud-label hud-label--icon"><Zap aria-hidden="true" />Plasma</span>
+          <span className="hud-label hud-label--icon"><Atom strokeWidth={1.7} aria-hidden="true" />Plasma</span>
           <span className="hud-readout">{reservePct}%</span>
         </div>
         <meter aria-label="Plasma reserve" id="plasma-meter" min={0} max={1} low={.25} optimum={1} value={reserve} />
-        <span className="hud-caption" role="status">{stats.statusMessage || (reserve <= .25 ? 'Low reserve' : 'Online')}</span>
+        <span className="hud-caption" role="status">{stats.statusMessage || (reserve <= .25 ? 'Low reserve' : '')}</span>
       </div>}
       {fuelEnabled && <div className="hud-divider" aria-hidden="true" />}
+      <div className="hud-nos" data-nos-state={nosState}>
+        <div className="hud-row-head">
+          <span className="hud-label hud-label--icon"><Flame strokeWidth={1.7} aria-hidden="true" />NOS</span>
+          <span className="hud-readout">{nosPct}%</span>
+        </div>
+        <div className="hud-nos__bar" role="progressbar" aria-label="NOS boost capacitor" aria-valuemin={0} aria-valuemax={100} aria-valuenow={nosPct}>
+          <span className="hud-nos__fill" style={{ width: `${nosPct}%` }} />
+        </div>
+        <span className="hud-caption">{nosStatusText}</span>
+      </div>
+      <div className="hud-divider" aria-hidden="true" />
       <FlightRadio track={track} enabled={musicEnabled} onToggle={onToggleMusic} className="flight-radio--hud" />
     </div>
     <div className="hud-key-hints" data-booted={navBooted}>

@@ -28,6 +28,15 @@ const families = [
   { kind: 'tundra', classification: 'Boreal terrestrial', names: ['Kestrel', 'Valkyr', 'Oslo'], description: 'Lichen-swept highland moors rise toward frost-rimmed granite escarpments.', atmosphereLabel: 'Crisp sub-arctic mist', colors: ['#778778', '#586968', '#98a6a2'], regions: ['Lichen moor', 'Slate highland', 'Granite crag'], forms: ['plain', 'hills', 'ridge'], zenith: '#122642', middle: '#4f7688', horizon: '#9fb8be', ground: '#5c7278', light: '#eef3e6', amplitude: 1.08, frequency: 1.05, haze: 0.0031 },
 ] as const;
 
+export const GLOBE_RADIUS_MIN = 0.66;
+export const GLOBE_RADIUS_MAX = 1.06;
+
+/** Deterministic UI spinning-globe radius scale in [0.66, 1.06], derived independently of terrain/sky streams. */
+export function getWorldGlobeRadius(seed: number): number {
+  const random = randomStream((seed >>> 0) ^ 0x4b91e7);
+  return GLOBE_RADIUS_MIN + random() * (GLOBE_RADIUS_MAX - GLOBE_RADIUS_MIN);
+}
+
 export function newWorldSeed(): number {
   return crypto.getRandomValues(new Uint32Array(1))[0];
 }

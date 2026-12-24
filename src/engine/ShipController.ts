@@ -3,6 +3,7 @@ import { CONFIG } from './constants';
 import { Upgrades } from './PersistenceService';
 import { ShipModel } from './ShipModel';
 import { BoostSound } from './BoostSound';
+import { NosCapacitor, NosSnapshot } from './NosCapacitor';
 
 export class ShipController {
   public group: THREE.Group;
@@ -10,7 +11,9 @@ export class ShipController {
   private shipModel: ShipModel;
   private keys: Record<string, boolean> = {};
   private boostSound = new BoostSound();
+  public readonly nos = new NosCapacitor(CONFIG.nos);
   private inputLocked = false;
+  private invertWSPitch: boolean;
 
   // Motion tracking for effects
   private lastSpeed: number = CONFIG.speed.cruise;
@@ -31,10 +34,19 @@ export class ShipController {
   private _forward = new THREE.Vector3();
   private _right = new THREE.Vector3();
 
-  constructor(upgrades: Upgrades) {
+  constructor(upgrades: Upgrades, invertWSPitch = false) {
     this.shipModel = new ShipModel(upgrades.skin, upgrades.accentColor);
     this.group = this.shipModel.group;
+    this.invertWSPitch = invertWSPitch;
     this.setupInputs();
+  }
+
+  public setInvertWSPitch(enabled: boolean): void {
+    this.invertWSPitch = Boolean(enabled);
+  }
+
+  public getInvertWSPitch(): boolean {
+    return this.invertWSPitch;
   }
 
   // Bound listener references — kept so they can be removed in dispose()
@@ -42,12 +54,14 @@ export class ShipController {
     if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
     if (this.inputLocked) return;
     const key = e.key.toLowerCase();
-    if (key === 'shift' && !e.repeat && !this.keys.shift) this.boostSound.start();
+    if (key === 'shift' && !e.repeat && !this.keys.shift && !this.nos.overheated && this.nos.charge > 0) {
+      this.boostSound.start();
+    }
     this.keys[key] = true;
   };
   private onKeyUp = (e: KeyboardEvent) => {
     const key = e.key.toLowerCase();
-    if (key === 'shift' && this.keys.shift) this.boostSound.stop();
+    if (key === 'shift' && (this.isThrusting || this.keys.shift)) this.boostSound.stop();
     this.keys[key] = false;
   };
   public setInputLocked(locked: boolean) {
@@ -55,9 +69,13 @@ export class ShipController {
     if (locked) this.resetInputs();
   }
   public resetInputs = () => {
-    if (this.keys.shift) this.boostSound.stop();
+    if (this.isThrusting || this.keys.shift) this.boostSound.stop();
     this.keys = {};
+    this.isThrusting = false;
   };
+  public getNosSnapshot(): NosSnapshot {
+    return this.nos.snapshot();
+  }
 
   private setupInputs() {
     window.addEventListener('keydown', this.onKeyDown);
@@ -78,18 +96,26 @@ export class ShipController {
     const { speed, shipControls, shipGlow } = CONFIG;
     const { gravity } = speed;
 
-    // Pitch: W (pull up) = -1, S (push down) = 1
-    const pIn = (this.keys.w || this.keys.arrowup) ? -1 : (this.keys.s || this.keys.arrowdown) ? 1 : 0;
+    // Pitch: default W (pull up) = -1, S (push down) = 1. When inverted, only W/S swap; ArrowUp/ArrowDown stay fixed.
+    const pIn = this.keys.w ? (this.invertWSPitch ? 1 : -1)
+      : this.keys.s ? (this.invertWSPitch ? -1 : 1)
+      : this.keys.arrowup ? -1
+      : this.keys.arrowdown ? 1
+      : 0;
 
     // Roll: A (roll left) = -1, D (roll right) = 1
     const rIn = (this.keys.a || this.keys.arrowleft) ? -1 : (this.keys.d || this.keys.arrowright) ? 1 : 0;
     // Rudder (Yaw): Q (yaw left) = 1, E (yaw right) = -1
     const yIn = (this.keys.q) ? 1 : (this.keys.e) ? -1 : 0;
 
-    // Shared thruster effects — idle pulse keeps engines running; Shift boosts to full.
+    // Shared thruster effects — idle pulse keeps engines running; Shift boosts via tactical NOS capacitor.
     // Yaw input dims one thruster and brightens the opposite (differential thrust).
-    const isThrusting = !!(this.keys.shift || (shipControls.legacyPitchBoost && pIn < 0));
+    const rawBoostRequest = !!(this.keys.shift || (shipControls.legacyPitchBoost && pIn < 0));
+    const wasThrusting = this.isThrusting;
+    const isThrusting = this.nos.update(dtScale / 60, rawBoostRequest && !this.inputLocked);
     this.isThrusting = isThrusting;
+    if (isThrusting && !wasThrusting) this.boostSound.start();
+    else if (!isThrusting && wasThrusting) this.boostSound.stop();
     const idleGlow = shipGlow.idleBase + Math.sin(Date.now() * shipGlow.idleFrequency) * shipGlow.idleAmplitude;
     const baseGlow  = isThrusting ? shipGlow.thrustTarget : idleGlow;
     const lerpRate = 1 - Math.pow(1 - (isThrusting ? shipGlow.thrustLerp : shipGlow.fadeLerp), dtScale);

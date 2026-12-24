@@ -17,6 +17,8 @@ import { createWorld, WorldProfile } from './WorldProfile';
 import { createParticleTexture } from './ParticleTexture';
 import { CrashEffect } from './CrashEffect';
 import { RechargeSound } from './RechargeSound';
+import { GroundEffectParticles } from './GroundEffectParticles';
+import type { NosSnapshot } from './NosCapacitor';
 import crashSound from '../../music/crash-explosion.wav';
 
 export interface GameStats {
@@ -33,6 +35,7 @@ export interface GameStats {
   statusMessage: string;
   clearance: number;
   boosting: boolean;
+  nos: NosSnapshot;
   heading: number;
   entryProgress: number;
   tower: TowerTelemetry | null;
@@ -69,6 +72,11 @@ export class GameEngine {
   private particlePositions: Float32Array;
   private particleActive: boolean[] = [];
 
+  // Ground-effect spray: Low-poly material-driven downwash particles when skimming terrain
+  private groundEffect: GroundEffectParticles;
+  private _surfaceColor = new THREE.Color();
+  private _hazeColor = new THREE.Color();
+
   // Speed lines: Visual feedback for high-speed motion
   private speedLines: THREE.Points;
   private speedLinePositions: Float32Array;
@@ -95,6 +103,7 @@ export class GameEngine {
   private boostKick = 0;
   private hullBuffet = 0;
   public setEffectsIntensity(value: number) { this.effectsIntensity = THREE.MathUtils.clamp(value, 0, 1); }
+  public setInvertWSPitch(enabled: boolean): void { this.ship.setInvertWSPitch(enabled); }
   private readonly reducedMotion = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
   private distance = 0;
   private previousPosition = new THREE.Vector3();
@@ -105,6 +114,8 @@ export class GameEngine {
   private cameraTravel = new THREE.Vector3();
   private physicalPosition = new THREE.Vector3();
   private physicalQuaternion = new THREE.Quaternion();
+  private physicalCameraPosition = new THREE.Vector3();
+  private physicalCameraQuaternion = new THREE.Quaternion();
   private simulation = new SimulationClock();
   private statsTimer = 0;
   private aimPoint = new THREE.Vector3();
@@ -144,7 +155,12 @@ export class GameEngine {
   public onAim?: (x: number, y: number, visible: boolean) => void;
   public onEntryComplete?: () => void;
 
-  constructor(container: HTMLElement, upgrades: Upgrades, public readonly world: WorldProfile = createWorld()) {
+  constructor(
+    container: HTMLElement,
+    upgrades: Upgrades,
+    public readonly world: WorldProfile = createWorld(),
+    options?: { invertWSPitch?: boolean },
+  ) {
     this.crashAudio = new Audio(crashSound);
     this.crashAudio.preload = 'auto';
     this.crashAudio.volume = .48;
@@ -191,7 +207,7 @@ export class GameEngine {
       (x, z) => this.terrain.getHeight(x, z)
     );
 
-    this.ship = new ShipController(this.upgrades);
+    this.ship = new ShipController(this.upgrades, options?.invertWSPitch ?? false);
     this.ship.setInputLocked(this.entryTimer > 0);
     this.scene.add(this.ship.group);
 
@@ -224,6 +240,10 @@ export class GameEngine {
     pGeo.setAttribute('position', new THREE.BufferAttribute(this.particlePositions, 3));
     this.particles = new THREE.Points(pGeo, new THREE.PointsMaterial({ color: 0x82d5f0, map: createParticleTexture(), size: particleCfg.size, sizeAttenuation: false, alphaTest: .01, depthWrite: false, transparent: true, opacity: particleCfg.opacity, blending: THREE.AdditiveBlending }));
     this.scene.add(this.particles);
+
+    this.groundEffect = new GroundEffectParticles();
+    this._hazeColor.set(world.sky.horizon);
+    this.scene.add(this.groundEffect.group);
 
     this.clock = new THREE.Clock();
 
@@ -445,6 +465,7 @@ export class GameEngine {
     }
     this.speedLines.visible = false;
     this.particles.visible = false;
+    this.groundEffect.group.visible = false;
     this.ship.resetInputs();
   }
 
@@ -493,6 +514,8 @@ export class GameEngine {
       });
     };
     this.sky.dispose();
+    this.groundEffect.dispose();
+    this.scene.remove(this.groundEffect.group);
     [this.particles, this.speedLines]
       .forEach((root) => { disposeGroup(root); this.scene.remove(root); });
 
@@ -660,10 +683,6 @@ export class GameEngine {
     const speedShakeOnset = motionCfg.speedBuffetOnsetSpeed ?? speed.cruise;
     const speedShakeFactor = THREE.MathUtils.smoothstep(this.ship.currentSpeed, speedShakeOnset, speed.max);
     const speedBuffet = speedShakeFactor * motionCfg.speedBuffetAmplitude * this.effectsIntensity;
-    if (!this.reducedMotion?.matches && !this.isCrashing && speedBuffet > 0.001) {
-      this._idealCamPos.x += (Math.sin(this.speedEffectTime * 29) * 0.65 + Math.sin(this.speedEffectTime * 53) * 0.35) * speedBuffet;
-      this._idealCamPos.y += (Math.sin(this.speedEffectTime * 37) * 0.6 + Math.sin(this.speedEffectTime * 61) * 0.4) * speedBuffet * 0.65;
-    }
     if (this.shakeTimer > 0 && !this.reducedMotion?.matches) {
       const shakeStrength = this.shakeTimer * motionCfg.shakeStrengthMultiplier * this.effectsIntensity;
       this._idealCamPos.x += Math.sin(this.speedEffectTime * 23) * shakeStrength * .5;
@@ -744,6 +763,26 @@ export class GameEngine {
     this.terrain.update(this.ship.group.position, this.scene, dist2D);
     this.lighting.update(this.renderPosition);
     this.updateParticles();
+    const surfaceAtShip = this.terrain.getSurfaceAt(this.renderPosition.x, this.renderPosition.z, this._surfaceColor);
+    const slopeProbeDist = 4;
+    const hSlopeX = this.terrain.getHeight(this.renderPosition.x + slopeProbeDist, this.renderPosition.z) + CONFIG.terrain.groupYOffset;
+    const hSlopeZ = this.terrain.getHeight(this.renderPosition.x, this.renderPosition.z + slopeProbeDist) + CONFIG.terrain.groupYOffset;
+    const speedWorld = this.ship.currentSpeed * CONFIG.shipControls.forwardScale * 60;
+    this.groundEffect.update(
+      dt,
+      this.renderPosition,
+      this.renderQuaternion,
+      speedWorld,
+      {
+        ...surfaceAtShip,
+        slopeX: (hSlopeX - surfaceAtShip.height) / slopeProbeDist,
+        slopeZ: (hSlopeZ - surfaceAtShip.height) / slopeProbeDist,
+        hazeColor: this._hazeColor,
+      },
+      this.effectsIntensity,
+      !!this.reducedMotion?.matches,
+      this.ship.isThrusting,
+    );
 
     // Lock background objects to camera/ship to simulate infinite space
     this.sky.update(this.camera.position, dt);
@@ -765,6 +804,7 @@ export class GameEngine {
       dist: Math.round(this.distance),
       clearance: Math.round(this.ship.group.position.y - this._terrainHeightAtShip),
       boosting: this.ship.isThrusting,
+      nos: this.ship.getNosSnapshot(),
       heading,
       entryProgress: this.entryCompleted ? 1 : Math.max(0, Math.min(1, 1 - this.entryTimer / this.entryDuration)),
       warning: this.altWarning,
@@ -816,12 +856,37 @@ export class GameEngine {
 
     const buffetAllowed = !this.reducedMotion?.matches && !this.isCrashing && this.effectsIntensity > 0;
     this.hullBuffet = buffetAllowed ? easeSpeedBuffet(this.hullBuffet, speedBuffetEnvelope(this.ship.currentSpeed, speed.max, motionCfg.hullBuffetOnset), dt) : 0;
-    const hullAmplitude = this.hullBuffet * motionCfg.hullBuffetAmplitude * this.effectsIntensity;
-    // Render-only vibration: no feedback into collision, controls, chase target or aim.
-    this.ship.group.rotateZ((Math.sin(this.speedEffectTime * 39) * .7 + Math.sin(this.speedEffectTime * 57) * .3) * hullAmplitude);
-    this.ship.group.rotateX(Math.sin(this.speedEffectTime * 47) * hullAmplitude * .4);
+    // Escalate steeply near redline (600→729 km/h) so airframe feels alive right on the edge of control.
+    const tRattle = this.speedEffectTime;
+    const hullCurve = this.hullBuffet * (0.38 + 0.62 * this.hullBuffet);
+    const gustPulse = 0.72 + 0.28 * Math.sin(tRattle * 6.7) * Math.cos(tRattle * 11.3);
+    const hullAmplitude = hullCurve * motionCfg.hullBuffetAmplitude * this.effectsIntensity * gustPulse;
+    const hullShift = hullCurve * motionCfg.hullBuffetOffset * this.effectsIntensity * gustPulse;
+    // Render-only airframe rattle: roll + pitch + local lateral/vertical shudder (zero physics/collision feedback).
+    this.ship.group.rotateZ((Math.sin(tRattle * 37) * 0.62 + Math.sin(tRattle * 59) * 0.38) * hullAmplitude);
+    this.ship.group.rotateX((Math.sin(tRattle * 43) * 0.65 + Math.sin(tRattle * 67) * 0.35) * hullAmplitude * 0.55);
+    this._fwd.set(
+      (Math.sin(tRattle * 41) * 0.6 + Math.sin(tRattle * 73) * 0.4) * hullShift,
+      (Math.sin(tRattle * 49) * 0.6 + Math.sin(tRattle * 83) * 0.4) * hullShift * 0.72,
+      0,
+    ).applyQuaternion(this.renderQuaternion);
+    this.ship.group.position.add(this._fwd);
+
+    // Unfiltered render-only camera tremor (applied AFTER chase lerp so high-frequency shake isn't swallowed).
+    this.physicalCameraPosition.copy(this.camera.position);
+    this.physicalCameraQuaternion.copy(this.camera.quaternion);
+    if (buffetAllowed && speedBuffet > 0.001) {
+      const camX = (Math.sin(tRattle * 31) * 0.6 + Math.sin(tRattle * 53) * 0.4) * speedBuffet * gustPulse;
+      const camY = (Math.sin(tRattle * 39) * 0.6 + Math.sin(tRattle * 61) * 0.4) * speedBuffet * 0.68 * gustPulse;
+      this._fwd.set(camX, camY, 0).applyQuaternion(this.physicalCameraQuaternion);
+      this.camera.position.add(this._fwd);
+      this.camera.rotateZ((Math.sin(tRattle * 29) * 0.65 + Math.sin(tRattle * 47) * 0.35) * speedShakeFactor * motionCfg.speedBuffetRoll * this.effectsIntensity * gustPulse);
+    }
     try { this.composer.render(); }
     finally {
+      this.camera.position.copy(this.physicalCameraPosition);
+      this.camera.quaternion.copy(this.physicalCameraQuaternion);
+      this.camera.updateMatrixWorld(true);
       this.ship.group.position.copy(this.physicalPosition);
       this.ship.group.quaternion.copy(this.physicalQuaternion);
       this.ship.group.updateMatrixWorld(true);

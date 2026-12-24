@@ -128,7 +128,7 @@ export class ShipModel {
     const mats = ShipModel.buildMaterials(skinColor, accentColor);
 
     this.addFuselageAndNose(ship, mats.hull, mats.dark, mats.metal);
-    this.addDorsalSpine(ship, mats.hull, mats.dark, mats.metal);
+    this.addDorsalSpine(ship, mats.hull);
     this.addCockpit(ship, mats.canopy, mats.metal, mats.dark);
     this.addInterEngineDeck(ship, mats.hull);
     this.addWings(ship, mats.hull, mats.accent, mats.dark);
@@ -210,8 +210,6 @@ export class ShipModel {
   private addDorsalSpine(
     ship: THREE.Group,
     hullMat: THREE.Material,
-    darkMat: THREE.Material,
-    metalMat: THREE.Material,
   ): void {
     // [z, baseHW, topHW, baseY, topY]
     const spineStations: [number, number, number, number, number][] = [
@@ -229,12 +227,6 @@ export class ShipModel {
     const spine = new THREE.Mesh(ShipModel.loftRings(rings, true, true), hullMat);
     spine.name = 'Dorsal spine';
     ship.add(spine);
-
-    // Subtle recessed dorsal panel stripe / cooling louver along top centerline
-    const ventGeo = new THREE.BoxGeometry(0.11, 0.016, 0.36);
-    ShipModel.addPart(ship, ventGeo, darkMat, [0, 0.285, -0.58], [-0.14, 0, 0]);
-    const trimGeo = new THREE.BoxGeometry(0.15, 0.012, 0.42);
-    ShipModel.addPart(ship, trimGeo, metalMat, [0, 0.278, -0.58], [-0.14, 0, 0]);
   }
 
   // ── Cockpit Canopy + Fitted Frame/Coaming ───────────────────────────────────

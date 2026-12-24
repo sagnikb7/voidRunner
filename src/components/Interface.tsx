@@ -47,12 +47,18 @@ export function Modal({ title, children, onClose }: { title: string; children: R
       <Button variant="quiet" aria-label="Close dialog" onClick={onClose}>Close ×</Button>
     </div>{children}</dialog>;
 }
-export function Controls() {
+export function Controls({ invertWSPitch = false }: { invertWSPitch?: boolean } = {}) {
   return <dl className="controls">
     <div>
-      <dt>Pitch up / down</dt>
+      <dt>{invertWSPitch ? 'Pitch down / up' : 'Pitch up / down'}</dt>
       <dd>
         <kbd>W</kbd> <kbd>S</kbd>
+      </dd>
+    </div>
+    <div>
+      <dt>Arrow pitch up / down</dt>
+      <dd>
+        <kbd>↑</kbd> <kbd>↓</kbd>
       </dd>
     </div>
     <div>

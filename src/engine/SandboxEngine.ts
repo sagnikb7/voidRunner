@@ -84,7 +84,7 @@ export class SandboxEngine {
     this.composer.setSize(w, h);
   };
 
-  constructor(container: HTMLElement, upgrades: Upgrades) {
+  constructor(container: HTMLElement, upgrades: Upgrades, options?: { invertWSPitch?: boolean }) {
     const { camera, visuals } = CONFIG;
 
     this.scene = new THREE.Scene();
@@ -122,7 +122,7 @@ export class SandboxEngine {
     this.scene.add(this.speedLines);
 
     // Real ShipController (authentic flight physics + BoostSound)
-    this.ship = new ShipController(upgrades);
+    this.ship = new ShipController(upgrades, options?.invertWSPitch ?? false);
     this.ship.group.position.set(0, 0, 0);
     this.scene.add(this.ship.group);
 
@@ -473,6 +473,10 @@ export class SandboxEngine {
         tutorial: tutorialState,
       });
     }
+  }
+
+  public setInvertWSPitch(enabled: boolean): void {
+    this.ship.setInvertWSPitch(enabled);
   }
 
   public dispose() {

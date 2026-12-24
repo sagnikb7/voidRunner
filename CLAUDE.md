@@ -1,83 +1,67 @@
-# Contributor guidance
+# Contributor Guide
 
-> **AI Game Studio Protocol**: Follow [AGENTS.md](AGENTS.md) for non-negotiable guardrails, locked decisions, and summonable specialist roles in `.agents/skills/` (`game-director`, `game-artist`, `game-dev`, `game-sound-designer`, `game-economy-designer`, `game-tester`). These rules and skills are model- and tool-agnostic.
+Index for coding agents and contributors. Read these canonical docs first:
+- [AGENTS.md](AGENTS.md) — AI Game Studio guardrails & summonable specialist skills (`.agents/skills/`)
+- [GAME_RULES.md](GAME_RULES.md) — locked engineering, economy, lighting, audio, geometry, HUD & TDD rules
+- [GAMEMECHANICS.md](GAMEMECHANICS.md) — active systems, formulas, controls & lifecycle
+- [ALGORITHMS.md](ALGORITHMS.md) — exact procedural algorithms & site-scoring heuristics
+- [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) — UI tokens, components, HUD/Report layout & responsive rules
+- [TODO.md](TODO.md) — roadmap & release checks · [docs/terrain-explorer.html](docs/terrain-explorer.html) — interactive world-building guide
 
-Flight rendering temporarily applies interpolated ship transforms only during the render pass and restores physics transforms in a finally block. Collision/recharge/scoring must continue reading simulation state. New-destination selection uses discoverWorld; explicit codes and retries use createWorld. Plasma uses original ground-pad towers with one-shot swept beam collection and terrain-aware site scoring; see ALGORITHMS.md.
+## Stack & Commands
+React 18 / TypeScript / Three.js / Vite (`pnpm-lock.yaml` v9 — prefer `pnpm install --frozen-lockfile`; do not add another lockfile). Use a modern Node release supporting `toReversed`.
 
-Guidance for coding agents and contributors working in this repository. Current behavior is described in [GAMEMECHANICS.md](GAMEMECHANICS.md); engineering/game-feel invariants and regression rules in [GAME_RULES.md](GAME_RULES.md); visual rules in [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md); planned work in [TODO.md](TODO.md).
-
-## Project overview
-
-VoidRunner is a React 18 / TypeScript / Three.js flight game built with Vite. It uses a procedural low-poly aircraft and streamed heightfield terrain. WorldProfile coordinates seeded desert, ice, volcanic and mineral destinations. Combat is a future direction, not an implemented feature.
-
-## Commands
-
-The checked-in dependency lock is `pnpm-lock.yaml` (format 9). Prefer `pnpm install --frozen-lockfile` for a locked install; do not introduce another lockfile unintentionally.
-
-- `npm run dev` — Vite development server; use the port printed by Vite.
-- `npm test` — Node-based engine regression tests through `scripts/test.mjs`.
-- `npm run build` — TypeScript check and production bundle in `dist/`.
-- `npm run verify` — Full AI-native harness check (`npm test && npm run build && git diff --check`).
-- `npm run preview` — serve the production bundle locally.
-
-The same scripts work with pnpm. The tests use modern Node APIs, including `toReversed`; use a modern Node release compatible with your package manager. No browser automation suite is included in `npm test`.
-
-## Ownership and architecture
-
-| Source under `src/` | Responsibility |
+| Command | Action |
 | --- | --- |
-| `engine/GameEngine.ts` | Scene, camera, renderer, post-processing, collision, fuel, scoring, effects, callbacks and teardown |
-| `engine/Simulation.ts` | Bounded 120 Hz fixed-step clock and seeded random stream |
-| `engine/WorldProfile.ts` | Pure seed-to-profile generation, world codes, environmental families and independent time/weather variation |
-| `engine/TerrainManager.ts` | Spatial regions, triangle-matched heights, chunk streaming, rocks and craters |
-| `engine/SkyManager.ts` | Procedural dome, stars, hazy celestial bodies, rings and atmospheric limb |
-| `engine/LightingManager.ts` | World-profile sunlight and preset-assisted fill/ambient rig |
-| `engine/ShipController.ts` | Keyboard input, momentum flight, boost, brake, bank-induced yaw and control-surface updates |
-| `engine/ShipModel.ts` | Procedural aircraft, finishes, flaps and thruster materials |
-| `engine/ShipThrusters.ts` | Shared exhaust, local point lights and short boost-driven wing trails; disposed through ShipModel |
-| `engine/PlasmaRecharger.ts` | Fuel markers, collection, spawning and marker cleanup |
-| `engine/PersistenceService.ts` | Validated local pilot profiles, credits, equipment and session fallback |
-| `engine/MusicManager.ts` | Two-track music, crossfade, autoplay recovery and teardown |
-| `App.tsx` | Pilot access and `mission / hangar / playing / result` screen state, world selection and one-time credit banking |
-| `components/Interface.tsx` | Shared UI primitives, native dialogs and preview error boundary |
-| `components/ShipPreview.tsx` | Fixed-camera flight vignette; pause/reduced motion, visibility suspension and static fallback |
-| `components/WorldPreview.tsx` | Illustrative seeded globe; 30 fps cap, motion/visibility suspension, static fallback and GPU cleanup |
-| `styles/system.css` | Active design tokens, components, layouts and responsive rules |
+| `npm run dev` | Vite dev server strictly at `http://127.0.0.1:7070/` |
+| `npm test` | Node CPU regression tests (`scripts/test.mjs` → `tests/engine.test.ts`) |
+| `npm run build` | `tsc && vite build` → `dist/` |
+| `npm run verify` | Full gate: `npm test && npm run build && git diff --check` |
+| `npm run preview` | Preview built bundle on `http://127.0.0.1:7070/` |
 
-## Configuration: active versus legacy
+No automated browser suite is committed in `npm test`; visually verify rendering/UI changes live at `http://127.0.0.1:7070/`.
 
-- `masterConfig.ts`: flight, fuel, camera, altitude limits, effects, costs; imports terrain, lighting and sky defaults.
-- `WorldProfile.ts`: family palettes, landforms, atmospheric parameters and seeded celestial/sun variation. `TerrainManager.sampleLandform()` contains the active family shaping formulas.
-- `ModuleConfigs/terrainConfig.ts`: chunk size/resolution/budget, FBM stacking, base offsets, material, rock placement/scale and crater settings. Its `seed` optionally fixes App's initial destination.
-- `ModuleConfigs/skyConfig.ts`: shared defaults, many overridden by WorldProfile; sphere segmentation and procedural shader formulas live in SkyManager.
-- `ModuleConfigs/lightConfig.ts`: sun shadow budget and preset intensities/ambient/fill position. WorldProfile overrides primary sun color/bearing/intensity, hemisphere/fill colors and ambient scaling. Twilight/night turn off direct sunlight; daylight hides stars.
-- `constants.ts`: exports merged CONFIG and derived camera vectors. Its old BIOMES array is not used by current terrain generation.
+## Source Architecture (`src/`)
 
-Retained legacy biome lengths, canyon configuration, palette hopping, per-biome height parameters, secondary-sun settings and timing delta-smoothing values do not drive current generation/simulation. Trace consumers before tuning a setting; comments in older config blocks may describe superseded behavior. Old screen CSS files, including `frontier.css`, are not imported by `src/index.css`.
+| Path | Responsibility |
+| --- | --- |
+| `engine/GameEngine.ts` | Scene, camera, post-processing, `3.6 s` cloud-break drop, collision, fuel, scoring, buffet, callbacks & teardown |
+| `engine/Simulation.ts` | Bounded 120 Hz `SimulationClock` and seeded PRNG (`randomStream`) |
+| `engine/WorldProfile.ts` | Pure seed → 6-family profile, world codes, independent sky/style streams, `getWorldGlobeRadius()` (`0x4b91e7`) |
+| `engine/TerrainManager.ts` | Domain-warped regions, departure corridor, triangle-matched heights, `9×9` streaming, rocks, craters, `deformImpact()`, `getSurfaceAt()` |
+| `engine/SurfaceMaterials.ts` | 7 active solid/granular + 3 future liquid/viscous material presets |
+| `engine/GroundEffectParticles.ts` | Low-altitude (`< 22` units) twin V-wake pooled `InstancedMesh` downwash spray |
+| `engine/SkyManager.ts` | Procedural dome, sun/clouds, 1,400 stars, banded planet, optional rings, moon & aerial extinction |
+| `engine/LightingManager.ts` | Per-mood `MOOD_RIGS` 3-point rig, nocturnal planetlight key, `2048²` shadows & PMREM sky IBL |
+| `engine/ShipController.ts` | Input (`invertWSPitch`), momentum flight, `NosCapacitor`, boost, airbrake, bank-yaw, flap commands |
+| `engine/NosCapacitor.ts` | `3.5 s` continuous burst / `10.0 s` proportional recharge / `35%` overheat lockout |
+| `engine/ShipModel.ts` | Procedural Scout / 01 (`SHIP_SCALE = 2.25`), clean dorsal spine, 6 liveries, flaps & thruster emissives |
+| `engine/ShipThrusters.ts` | Fresnel sheath + shock-diamond core plumes, nozzle halos & non-shadowing point lights |
+| `engine/SpeedBuffet.ts` | Smoothstep envelope & frame-rate-independent hull buffet easing |
+| `engine/PlasmaRecharger.ts` / `PlasmaPlacement.ts` | Ground-pad beam towers, swept pickup, expiry pulse & bounded 21-candidate scoring |
+| `engine/CrashEffect.ts` | `1.45 s` shattered rock slabs, livery panels, shards, sparks, fireball, shockwave & smoke |
+| `engine/BoostSound.ts` / `RechargeSound.ts` | Procedural Web Audio NOS synth & plasma pickup harmonic chime |
+| `engine/MusicManager.ts` | Lazy-loaded dual-deck Flight Radio (`'space'` / `'synthwave'`), 4.2 s crossfade, 16 s preload |
+| `engine/FlightRecord.ts` | Session-only debrief telemetry & time-series samples |
+| `engine/SandboxEngine.ts` / `components/FlightSandbox.tsx` | Interactive orbital flight onboarding sandbox (`setInvertWSPitch` synced) |
+| `engine/PersistenceService.ts` | Sealed v1 `flight_sim_users`, `flight_sim_invert_ws_pitch` key, 24×20 crests & memory fallback |
+| `App.tsx` | Screen state (`onboarding / mission / hangar / sandbox / playing / result`), credit banking & modals |
+| `components/Interface.tsx` | Shared `Brand`, `Button`, `Metric`, `Modal`, `Controls` (`invertWSPitch`), `WorldArt`, `PreviewBoundary` |
+| `components/FlightHUD.tsx` | Split lower instruments, `10 Hz`/`5 Hz` sampling, radar, NOS bar, stacked alerts & radio |
+| `components/FlightEffects.tsx` | Edge tint/streaks, `EffectsControl`, `InvertPitchControl` |
+| `components/FlightReportCharts.tsx` | Full-bleed recessed airspeed & altitude telemetry traces |
+| `components/ShipPreview.tsx` | Locked homepage hero ship & orbitable Hangar flight study |
+| `components/WorldPreview.tsx` | Seed-scaled spinning globe (`data-globe-radius`) + unchanged `HeroPlanet` |
+| `components/PilotCrest.tsx` | 24-icon × 20-palette deterministic pilot crest renderer |
+| `styles/system.css` | Active square borderless design tokens, layouts & responsive rules |
 
-## Lifecycle and state rules
+## Active vs. Legacy Config
+- **Active**: `masterConfig.ts` (flight, fuel, `nos`, camera, altitude, buffet, bloom, economy, upgrades, radio), `WorldProfile.ts` (6 families, sky/lighting overrides), `TerrainManager.sampleLandform()`, `ModuleConfigs/terrainConfig.ts` (chunks, `departure`, FBM, rocks, craters, optional `seed`), `ModuleConfigs/lightConfig.ts` (shadow budget & presets), `SkyManager.ts` (shaders & geometry).
+- **Inactive legacy**: old `BIOMES` list in `constants.ts`, canyon/gorge/color-hop blocks in `terrainConfig.ts`, secondary-sun settings, delta-smoothing config, and unimported legacy CSS (`frontier.css`). Trace consumers before editing.
 
-App creates GameEngine inside the playing effect, capturing the selected world and pilot equipment at launch. Cleanup cancels animation frames, stops music and disposes the engine. Preserve cleanup through React StrictMode setup/teardown and failed initialization paths.
-
-Engine disposal removes input/resize listeners, tears down terrain/ship/sky/rechargers/effects/post-processing, releases renderer resources and removes its canvas. The preview owns a separate renderer and must also dispose replaced aircraft meshes and its WebGL context. Never skip teardown on retries.
-
-Pause clears ship inputs and the fixed-step accumulator. Window blur pauses a flight. Native dialog cancellation resumes it. Credit banking has a completion guard: manual end and crash must not both award the same flight.
-
-## Extension rules
-
-- Preserve the low-poly terrain/aircraft style and use the shared UI system.
-- Keep flight orientation as incremental quaternion rotations. A/D bank left/right; Q/E provide rudder. W/S control pitch; Shift supplies boost; Space brakes. W boosts only when `legacyPitchBoost` is explicitly enabled.
-- Maintain bounded chunk streaming and GPU resource ownership.
-- Keep `getHeight()` consistent with rendered triangles, including negative coordinates and chunk boundaries. Add regression tests when changing terrain.
-- Change world identity through WorldProfile, not the legacy BIOMES list. Profiles must not mutate shared CONFIG/defaults.
-- World codes identify seeds within the current generator/configuration. Terrain stays at v1; independent sky revision 4 reduces haze, not terrain/names. Version fields are metadata, not an implemented old-version migration system.
-- Terrain/rocks and sky composition are seeded; plasma offsets and visual effects still use unseeded randomness. Do not claim deterministic full-flight replay.
-- Hull health is not reduced by gameplay. Do not sell reinforcement or show a functioning hull HUD until damage exists.
-- Fuel/collection can be disabled with `fuel.enabled`; altitude loss and terrain collision still apply. Do not couple future weapons to fuel.
-- Add weapons/asteroids as independent systems with explicit collision, pooling and disposal, not as terrain decorations.
-
-## Verification and Git
-
-Run `npm test`, `npm run build` and `git diff --check`. Browser-check screen flows, shaders, pause/retry and resource cleanup when changing rendering or UI. CPU tests do not compile WebGL shaders or certify cross-browser performance.
-
-Use conventional commit messages (`feat:`, `fix:`, `refactor:`, `docs:`, `chore:`). Do not add a Co-Authored-By trailer. Preserve unrelated user changes; never commit build output, local browser profiles, credentials or dependency caches.
+## Critical Engineering Rules
+- **Render-only transforms**: Interpolate ship pose and apply buffet **only** inside the render pass; restore physical transforms in `finally`. Collision, fuel, and scoring always read simulation state.
+- **Cleanup & guards**: Preserve full disposal through React StrictMode, retries, and failed init (listeners, RAF, music, AudioContexts, PMREM, geometries/materials, WebGL contexts). Pause/blur clears inputs and substep accumulator; credit banking uses a one-time guard.
+- **World identity**: Modify via `WorldProfile.ts` (6 families: `desert`, `ice`, `volcanic`, `mineral`, `canyon`, `tundra`), never mutating shared `CONFIG`. `discoverWorld` contrasts destinations; codes/retries use `createWorld`. Version fields (`version: 1`, `skyRevision: 4`) are metadata, not a migration runner.
+- **Terrain & physics**: Orientation uses incremental quaternions (`A/D` bank, `Q/E` rudder, `W/S` pitch with optional invert, `ArrowUp/Down` fixed pitch, `Shift` boost, `Space` brake). Keep `getHeight()` matching rendered triangles on all coordinates/seams.
+- **Scope guardrails**: Keep hull damage/weapons/asteroids as independent future modules (never sell hull upgrades without damage or couple weapons to `fuel.enabled`). Use conventional commits (`feat:`, `fix:`, `refactor:`, `docs:`, `chore:`) with **no `Co-Authored-By` trailer**. Never commit `dist/`, caches, credentials, or temp files.

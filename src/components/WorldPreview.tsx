@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { WorldProfile } from '../engine/WorldProfile';
+import { getWorldGlobeRadius, WorldProfile } from '../engine/WorldProfile';
 import { atmosphereBackground } from './atmosphereBackground';
 
 const noise = `
@@ -22,6 +22,8 @@ export function WorldPreview({ world }: { world: WorldProfile }) {
   const [paused, setPaused] = useState(false);
   const [failed, setFailed] = useState(false);
   const [reduced, setReduced] = useState(false);
+  const radiusScale = getWorldGlobeRadius(world.seed);
+  const fallbackSize = `${(68 * radiusScale).toFixed(2)}cqmin`;
 
   useEffect(() => {
     const element = host.current!;
@@ -38,6 +40,7 @@ export function WorldPreview({ world }: { world: WorldProfile }) {
     const camera = new THREE.PerspectiveCamera(35, 1, .1, 30);
     const globe = new THREE.Group();
     globe.rotation.set(.12, .4, -.18);
+    globe.scale.setScalar(radiusScale);
     scene.add(globe);
     const sun = new THREE.Vector3(...world.lighting.position).normalize();
     // Orbit the survey camera relative to the sun for a useful lit/shaded view.
@@ -135,10 +138,10 @@ export function WorldPreview({ world }: { world: WorldProfile }) {
     };
   }, [world]);
 
-  return <div className="world-art world-art--survey">
+  return <div className="world-art world-art--survey" data-globe-radius={radiusScale.toFixed(3)}>
     <div className="atmosphere-preview" aria-hidden="true" style={{ background: atmosphereBackground(world) }} />
     <div className="planet-preview" ref={host} role="img" aria-label={`${world.name}: illustrative globe, ${world.conditions.timeOfDay.toLowerCase()}, ${world.conditions.weather.toLowerCase()}`} />
-    {failed && <div className="planet-fallback" aria-hidden="true" style={{ background: `radial-gradient(circle at 30% 25%, ${world.terrain.colors[0]}, ${world.terrain.colors[2]} 60%, #101820)` }} />}
+    {failed && <div className="planet-fallback" aria-hidden="true" style={{ width: fallbackSize, height: 'auto', background: `radial-gradient(circle at 30% 25%, ${world.terrain.colors[0]}, ${world.terrain.colors[2]} 60%, #101820)` }} />}
     <span className="art-coordinate">{world.conditions.timeOfDay} / {world.conditions.weather}</span>
     {failed && <span className="art-caption">Static preview</span>}
     {!failed && <button className="preview-motion" type="button" disabled={reduced} aria-pressed={paused || reduced} onClick={() => {

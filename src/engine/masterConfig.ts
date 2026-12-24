@@ -28,6 +28,16 @@ const masterConfig = {
     criticalAltMultiplier: 10, // drain multiplier above criticalThreshold
   },
 
+  // ── Tactical NOS Capacitor ─────────────────────────────────────────────────
+  // Limits continuous boost bursts with strictly proportional recharge:
+  // 3.5 s max burn → 10 s full recharge (1.75 s burn → 5 s recharge).
+  // Overheating to 0% locks briefly until cooled to 35% (~3.5 s breather).
+  nos: {
+    maxDurationSeconds: 3.5,
+    fullCooldownSeconds: 10.0,
+    overheatUnlockFraction: 0.35,
+  },
+
   // ── Ship Physics ────────────────────────────────────────────────────────────
   // Speed in m/s (HUD converts to km/h × 3.6).
   // Diving accelerates toward max, climbing decelerates toward min.
@@ -201,10 +211,12 @@ const masterConfig = {
     warningShakeTimer: 0.08,     // Subtle ground proximity feedback.
     shakeThreshold: 0.4,         // motion intensity needed to trigger speed shake
     shakeStrengthMultiplier: 1.2, // Keep the aiming picture stable.
-    speedBuffetAmplitude: 0.42,   // Subtle organic camera shake at high speed (boost or diving).
-    speedBuffetOnsetSpeed: 155,   // m/s (~558 km/h) sweet spot where high-speed shake begins.
-    hullBuffetOnset: .85,         // Render-only hull vibration above 85% of absolute top speed.
-    hullBuffetAmplitude: .009,    // Radians: at most ~0.52° roll; pitch is 40% of this.
+    speedBuffetAmplitude: 0.22,   // Render-only unfiltered camera tremor at high speed (bypasses chase lerp).
+    speedBuffetOnsetSpeed: 155,   // internal units (~452 km/h) where high-speed aerodynamic buffet begins.
+    speedBuffetRoll: 0.0055,      // Radians: subtle horizon roll tremor (~0.32°) at terminal speed.
+    hullBuffetOnset: .60,         // Render-only airframe rattle starts at 60% of max (~437 km/h) and escalates hard.
+    hullBuffetAmplitude: .028,    // Radians: up to ~1.6° roll rattle at terminal speed; pitch is 55% of this.
+    hullBuffetOffset: 0.24,       // World units: lateral/vertical airframe shudder relative to camera frame.
     speedChangeDivisor: 5.0,     // normalizes speed delta to 0–1 range
     pitchMultiplier: 2.0,        // weight of pitch input in motion intensity
     highSpeedContribution: 0.3,  // how much raw high speed adds to intensity

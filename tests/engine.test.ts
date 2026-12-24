@@ -6,8 +6,8 @@ import { ShipController } from '../src/engine/ShipController';
 import { ShipModel } from '../src/engine/ShipModel';
 import { SkyManager } from '../src/engine/SkyManager';
 import { CONFIG } from '../src/engine/constants';
-import { PersistenceService } from '../src/engine/PersistenceService';
-import { createWorld, discoverWorld, parseWorldCode } from '../src/engine/WorldProfile';
+import { PersistenceService, CREST_ICONS, CREST_PALETTES, generatePilotCrest } from '../src/engine/PersistenceService';
+import { createWorld, discoverWorld, getWorldGlobeRadius, GLOBE_RADIUS_MAX, GLOBE_RADIUS_MIN, parseWorldCode } from '../src/engine/WorldProfile';
 import skyDefaults from '../src/engine/ModuleConfigs/skyConfig';
 import { previewFlightMotion } from '../src/components/PreviewFlightMotion';
 import { PlasmaRecharger, PlasmaRechargerManager } from '../src/engine/PlasmaRecharger';
@@ -21,6 +21,9 @@ import { RechargeSound } from '../src/engine/RechargeSound';
 import { LightingManager } from '../src/engine/LightingManager';
 import { MusicManager, RADIO_PLAYLISTS, getRadioTracks } from '../src/engine/MusicManager';
 import { SandboxTutorial, SANDBOX_STEPS } from '../src/engine/SandboxTutorial';
+import { SURFACE_MATERIALS, resolveTerrainSurfaceMaterial } from '../src/engine/SurfaceMaterials';
+import { GroundEffectParticles } from '../src/engine/GroundEffectParticles';
+import { NosCapacitor } from '../src/engine/NosCapacitor';
 
 const flightRecord = new FlightRecord();
 flightRecord.advance(.5, 20, 360, 25);
@@ -557,6 +560,322 @@ for (const hz of [30, 60, 90, 144]) {
     }
     assert.equal(st.completed, true, 'Completing all 5 steps finishes orientation');
     assert.equal(st.currentStep, null);
+  }
+
+  // 8. Safe departure corridor past the 3.6 s pre-flight cloud-break drop
+  {
+    const dep = CONFIG.terrain.departure;
+    const cruiseWorldSpeed = CONFIG.speed.cruise * CONFIG.shipControls.forwardScale * 60;
+    const movieDistance = 3.6 * cruiseWorldSpeed;
+    assert.ok(dep.corridorLength >= movieDistance + 250, 'Departure corridor must give >= 250 m (~3+ s) clear runway past movie handover');
+
+    const kinds = ['desert', 'ice', 'volcanic', 'mineral', 'canyon', 'tundra'] as const;
+    const seenKinds = new Set<string>();
+    for (let seed = 1; seed < 500 && seenKinds.size < kinds.length; seed++) {
+      const world = createWorld(seed);
+      if (seenKinds.has(world.kind)) continue;
+      seenKinds.add(world.kind);
+      const t = new TerrainManager(world);
+      const spawnY = THREE.MathUtils.clamp(
+        t.getHeight(0, 0) + CONFIG.terrain.groupYOffset + CONFIG.altitude.spawnClearance,
+        CONFIG.altitude.spawnMinY,
+        CONFIG.altitude.spawnMaxY,
+      );
+      for (let z = 0; z <= 600; z += 40) {
+        for (const x of [-100, 0, 100]) {
+          const groundY = t.getHeight(x, z) + CONFIG.terrain.groupYOffset;
+          assert.ok(spawnY - groundY >= 18, `Safe clearance along departure corridor (${world.kind} at x=${x}, z=${z})`);
+        }
+      }
+      t.dispose(new THREE.Scene());
+    }
+    assert.equal(seenKinds.size, kinds.length, 'Verified departure corridor across all 6 world families');
+
+    // Regression: departure blend must remain continuous across z = 0
+    const blendTm = new TerrainManager(createWorld(8));
+    try {
+      const getDepartureBlend = (x: number, z: number) =>
+        (blendTm as unknown as { getDepartureBlend(x: number, z: number): number }).getDepartureBlend(x, z);
+      assert.equal(getDepartureBlend(0, 0), 0, 'Launch pad center has zero departure blend');
+      assert.ok(Math.abs(getDepartureBlend(200, -0.001) - getDepartureBlend(200, 0.001)) < 0.01, 'Departure blend is continuous across z = 0 at x = 200');
+      assert.ok(Math.abs(getDepartureBlend(280, -0.001) - getDepartureBlend(280, 0.001)) < 0.01, 'Departure blend is continuous across z = 0 at x = 280');
+    } finally {
+      blendTm.dispose(new THREE.Scene());
+    }
+  }
+
+  // 9. Future-proof SurfaceMaterials registry & GroundEffectParticles
+  {
+    for (const mat of Object.values(SURFACE_MATERIALS)) {
+      assert.ok(Number.isFinite(mat.gravity) && Number.isFinite(mat.buoyancy), `${mat.id} gravity/buoyancy finite`);
+      assert.ok(mat.lifetime > 0 && mat.scaleMax >= mat.scaleMin && mat.scaleMin > 0, `${mat.id} scale/lifetime valid`);
+      assert.ok(mat.spread >= 0 && mat.spread <= 1, `${mat.id} spread in [0, 1]`);
+      assert.ok(mat.roughness >= 0 && mat.roughness <= 1, `${mat.id} PBR roughness in [0, 1]`);
+    }
+    assert.equal(SURFACE_MATERIALS.water.state, 'liquid', 'Future water preset is registered as liquid');
+    assert.equal(SURFACE_MATERIALS.sulfur_pool.state, 'viscous', 'Future sulfur pool preset is registered as viscous');
+    assert.equal(SURFACE_MATERIALS.lava.state, 'viscous', 'Future lava preset is registered as viscous');
+    assert.equal(resolveTerrainSurfaceMaterial('desert', 'plain'), 'sand');
+    assert.equal(resolveTerrainSurfaceMaterial('ice', 'ridge'), 'snow');
+    assert.equal(resolveTerrainSurfaceMaterial('volcanic', 'plain'), 'ash');
+
+    const t = new TerrainManager(createWorld(0x44aa22));
+    const s1 = t.getSurfaceAt(120, 80);
+    const s2 = t.getSurfaceAt(120, 80);
+    assert.equal(s1.height, s2.height, 'getSurfaceAt height is deterministic');
+    assert.equal(s1.materialId, s2.materialId, 'getSurfaceAt materialId is deterministic');
+    assert.ok(SURFACE_MATERIALS[s1.materialId], 'getSurfaceAt returns a registered material');
+    t.dispose(new THREE.Scene());
+
+    const fx = new GroundEffectParticles({ poolSize: 32, maxClearance: 22 });
+    const shipPos = new THREE.Vector3(0, 60, 0);
+    const shipQuat = new THREE.Quaternion();
+    // High altitude -> zero particles
+    fx.update(0.1, shipPos, shipQuat, 80, { height: 0, materialId: 'sand', color: new THREE.Color('#c89f72') }, 1, false);
+    assert.equal(fx.getActiveCount(), 0, 'No ground-effect spray at high altitude');
+    // Low altitude & zero speed -> zero particles
+    shipPos.y = 6;
+    fx.update(0.1, shipPos, shipQuat, 0, { height: 0, materialId: 'sand', color: new THREE.Color('#c89f72') }, 1, false);
+    assert.equal(fx.getActiveCount(), 0, 'No ground-effect spray at zero speed');
+    // Low altitude & fast with reducedMotion -> zero particles
+    fx.update(0.1, shipPos, shipQuat, 80, { height: 0, materialId: 'sand', color: new THREE.Color('#c89f72') }, 1, true);
+    assert.equal(fx.getActiveCount(), 0, 'Reduced motion suppresses ground-effect spray');
+    // Low altitude & fast -> emits particles in single pooled InstancedMesh
+    fx.update(0.1, shipPos, shipQuat, 80, { height: 0, materialId: 'sand', color: new THREE.Color('#c89f72') }, 1, false);
+    const cruiseCount = fx.getActiveCount();
+    assert.ok(cruiseCount > 0, 'Emits ground-effect spray when flying low and fast');
+    assert.equal(fx.getPoolCount(), 1, 'Dry terrain uses strictly 1 InstancedMesh draw call');
+    fx.dispose();
+    assert.equal(fx.getPoolCount(), 0, 'dispose frees all particle pools');
+
+    // Boost surge produces stronger emission than cruise under identical clearance/speed
+    const fxCruise = new GroundEffectParticles({ poolSize: 64, maxClearance: 22 });
+    const fxBoost = new GroundEffectParticles({ poolSize: 64, maxClearance: 22 });
+    const sample = { height: 0, materialId: 'sand' as const, color: new THREE.Color('#302624'), slopeX: 0.2, slopeZ: 0.1, hazeColor: new THREE.Color('#8090a0') };
+    fxCruise.update(0.1, shipPos, shipQuat, 100, sample, 1, false, false);
+    fxBoost.update(0.1, shipPos, shipQuat, 100, sample, 1, false, true);
+    assert.ok(fxBoost.getActiveCount() > fxCruise.getActiveCount(), 'NOS boost increases ground-effect spray emission');
+    fxCruise.dispose();
+    fxBoost.dispose();
+
+    // Bank-dipping wingtip triggers dust even when ship center is slightly above maxClearance
+    const fxBank = new GroundEffectParticles({ poolSize: 32, maxClearance: 22 });
+    const highPos = new THREE.Vector3(0, 24, 0);
+    const rolledQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, Math.PI / 4));
+    fxBank.update(0.1, highPos, rolledQuat, 90, sample, 1, false, false);
+    assert.ok(fxBank.getActiveCount() > 0, 'Low wingtip during steep bank triggers ground-effect spray');
+    fxBank.dispose();
+  }
+
+  // 10. Tactical NOS capacitor: proportional burn/cooldown + overheat lockout hysteresis
+  {
+    const nos = new NosCapacitor(CONFIG.nos);
+    assert.equal(nos.charge, 1);
+    // Partial burn (half tank = 1.75 s) takes ~5.0 s (half of 10 s) to recharge
+    assert.equal(nos.update(1.75, true), true, 'Allows burning up to half capacitor');
+    assert.ok(Math.abs(nos.charge - 0.5) < 0.01, 'Half burn leaves ~50% charge');
+    assert.equal(nos.overheated, false, 'Partial burn never triggers overheat');
+    assert.equal(nos.update(0, false), false);
+    assert.ok(Math.abs(nos.snapshot().cooldownSeconds - 5.0) < 0.05, 'Proportional cooldown (~5s for half burn)');
+    nos.update(5.0, false);
+    assert.ok(nos.charge >= 0.999, 'Fully recharges after proportional cooldown');
+
+    // Full exhaustion triggers overheat lockout until cooled past 35%
+    assert.equal(nos.update(CONFIG.nos.maxDurationSeconds, true), false, 'Exhausting capacitor cuts off boost');
+    assert.equal(nos.overheated, true, 'Full drain sets overheated flag');
+    assert.equal(nos.update(2.0, true), false, 'Cannot boost while still below unlock threshold');
+    assert.equal(nos.overheated, true);
+    nos.update(1.6, false); // total cooled = 3.6 s -> ~36% >= 35%
+    assert.equal(nos.overheated, false, 'Overheat clears once cooled past 35%');
+    assert.equal(nos.update(0.1, true), true, 'Can boost again after cooling breather');
+
+    // Regression: quick-tap Shift (keydown -> keyup with zero update() frames) stops BoostSound
+    const tapShip = new ShipController(upgrades);
+    try {
+      const sound = (tapShip as unknown as { boostSound: { active: boolean } }).boostSound;
+      const shiftDown = new Event('keydown');
+      Object.assign(shiftDown, { key: 'Shift', code: 'ShiftLeft', repeat: false });
+      const shiftUp = new Event('keyup');
+      Object.assign(shiftUp, { key: 'Shift', code: 'ShiftLeft' });
+      events.dispatchEvent(shiftDown);
+      assert.equal(sound.active, true, 'Shift keydown starts BoostSound immediately');
+      events.dispatchEvent(shiftUp);
+      assert.equal(sound.active, false, 'Quick-tap Shift keyup with zero update() frames stops BoostSound');
+    } finally {
+      tapShip.dispose();
+    }
+  }
+
+  // 11. Expanded pilot callsign crest pool (24 icons × 20 palettes = 480 combinations)
+  {
+    assert.ok(CREST_ICONS.length >= 24, 'At least 24 crest icons available');
+    assert.ok(CREST_PALETTES.length >= 20, 'At least 20 crest color palettes available');
+    assert.equal(new Set(CREST_ICONS).size, CREST_ICONS.length, 'Crest icons are unique');
+    const c1 = generatePilotCrest('Nova01');
+    const c2 = generatePilotCrest('Nova01');
+    assert.deepEqual(c1, c2, 'Pilot crest generation stays deterministic');
+  }
+
+  // 12. R4 — Invert W/S pitch setting (persistence + ShipController key mapping & live toggle)
+  {
+    // Check default BEFORE calling setInvertWSPitch(true) (memory fallback mirror persists in-process)
+    assert.equal(PersistenceService.getInvertWSPitch(), false, 'Invert W/S pitch defaults to false');
+
+    const storage = new Map<string, string>();
+    const mockLocalStorage = {
+      getItem: (k: string) => storage.has(k) ? storage.get(k)! : null,
+      setItem: (k: string, v: string) => { storage.set(k, String(v)); },
+      removeItem: (k: string) => { storage.delete(k); },
+      clear: () => { storage.clear(); },
+      key: (i: number) => [...storage.keys()][i] ?? null,
+      get length() { return storage.size; },
+    };
+    const prevStorageDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', { value: mockLocalStorage, configurable: true, writable: true });
+    try {
+      const pitchPilot = PersistenceService.login('PitchTester');
+      const usersBefore = storage.get('flight_sim_users');
+      assert.equal(pitchPilot.username, 'PitchTester');
+      assert.ok(usersBefore !== undefined, 'User profile persists under flight_sim_users');
+      assert.equal(storage.has('flight_sim_invert_ws_pitch'), false, 'Logging in does not write invert pitch key');
+
+      PersistenceService.setInvertWSPitch(true);
+      assert.equal(storage.get('flight_sim_invert_ws_pitch'), '1', 'setInvertWSPitch(true) writes "1"');
+      assert.equal(PersistenceService.getInvertWSPitch(), true, 'getInvertWSPitch() returns true');
+      assert.equal(storage.get('flight_sim_users'), usersBefore, 'Invert pitch setting leaves flight_sim_users unaffected');
+
+      PersistenceService.setInvertWSPitch(false);
+      assert.equal(storage.get('flight_sim_invert_ws_pitch'), '0', 'setInvertWSPitch(false) writes "0"');
+      assert.equal(PersistenceService.getInvertWSPitch(), false, 'getInvertWSPitch() returns false');
+      assert.equal(storage.get('flight_sim_users'), usersBefore, 'Clearing invert pitch leaves flight_sim_users unaffected');
+
+      PersistenceService.logout();
+
+      // Exercise localStorage throwing (SecurityError) in-memory fallback branch
+      const throwingStorage = {
+        getItem: () => { throw new Error('SecurityError'); },
+        setItem: () => { throw new Error('SecurityError'); },
+        removeItem: () => { throw new Error('SecurityError'); },
+        clear: () => { throw new Error('SecurityError'); },
+        key: () => null,
+        length: 0,
+      };
+      Object.defineProperty(globalThis, 'localStorage', { value: throwingStorage, configurable: true, writable: true });
+      assert.doesNotThrow(() => PersistenceService.setInvertWSPitch(true), 'Throwing localStorage does not break setInvertWSPitch(true)');
+      assert.equal(PersistenceService.getInvertWSPitch(), true, 'In-memory fallback preserves true when localStorage throws');
+      assert.doesNotThrow(() => PersistenceService.setInvertWSPitch(false), 'Throwing localStorage does not break setInvertWSPitch(false)');
+      assert.equal(PersistenceService.getInvertWSPitch(), false, 'In-memory fallback preserves false when localStorage throws');
+    } finally {
+      if (prevStorageDesc) Object.defineProperty(globalThis, 'localStorage', prevStorageDesc);
+      else delete (globalThis as Record<string, unknown>).localStorage;
+    }
+
+    const forwardY = (s: ShipController) => new THREE.Vector3(0, 0, 1).applyQuaternion(s.group.quaternion).y;
+    const holdKey = (s: ShipController, key: string, code: string, frames = 20) => {
+      const down = new Event('keydown');
+      Object.assign(down, { key, code });
+      events.dispatchEvent(down);
+      for (let i = 0; i < frames; i++) s.update(1);
+      const result = { y: forwardY(s), rotX: s.group.rotation.x };
+      const up = new Event('keyup');
+      Object.assign(up, { key, code });
+      events.dispatchEvent(up);
+      s.resetInputs();
+      return result;
+    };
+    const measurePitch = (invert: boolean, key: string, code: string) => {
+      const s = new ShipController(upgrades, invert);
+      try { return holdKey(s, key, code); } finally { s.dispose(); }
+    };
+
+    // Default (invertWSPitch = false): W & ArrowUp pitch nose UP (forward.y > 0, rotation.x < 0); S & ArrowDown DOWN
+    for (const [key, code, expectedDir, label] of [
+      ['w', 'KeyW', 1, 'default W pitches nose UP'],
+      ['s', 'KeyS', -1, 'default S pitches nose DOWN'],
+      ['ArrowUp', 'ArrowUp', 1, 'default ArrowUp pitches nose UP'],
+      ['ArrowDown', 'ArrowDown', -1, 'default ArrowDown pitches nose DOWN'],
+    ] as const) {
+      const res = measurePitch(false, key, code);
+      assert.ok(res.y * expectedDir > 0.05 && res.rotX * expectedDir < -0.05, label);
+    }
+
+    // Inverted constructor (invertWSPitch = true): W & S swap; ArrowUp & ArrowDown remain fixed
+    for (const [key, code, expectedDir, label] of [
+      ['w', 'KeyW', -1, 'inverted W pitches nose DOWN'],
+      ['s', 'KeyS', 1, 'inverted S pitches nose UP'],
+      ['ArrowUp', 'ArrowUp', 1, 'inverted ArrowUp must still pitch nose UP'],
+      ['ArrowDown', 'ArrowDown', -1, 'inverted ArrowDown must still pitch nose DOWN'],
+    ] as const) {
+      const res = measurePitch(true, key, code);
+      assert.ok(res.y * expectedDir > 0.05 && res.rotX * expectedDir < -0.05, label);
+    }
+
+    // Live toggle on the same ShipController instance
+    const liveShip = new ShipController(upgrades);
+    try {
+      assert.equal(liveShip.getInvertWSPitch(), false, 'ShipController defaults invertWSPitch to false');
+      const initialW = holdKey(liveShip, 'w', 'KeyW', 15);
+      assert.ok(initialW.y > 0.04, 'live default W pitches nose UP');
+
+      liveShip.setInvertWSPitch(true);
+      assert.equal(liveShip.getInvertWSPitch(), true);
+      const invertedW = holdKey(liveShip, 'w', 'KeyW', 35);
+      assert.ok(invertedW.y < -0.05 && invertedW.y < initialW.y - 0.1, 'live toggle on: W pitches nose DOWN');
+      const invertedUp = holdKey(liveShip, 'ArrowUp', 'ArrowUp', 40);
+      assert.ok(invertedUp.y > 0.05, 'live toggle on: ArrowUp still pitches nose UP');
+      const invertedDown = holdKey(liveShip, 'ArrowDown', 'ArrowDown', 35);
+      assert.ok(invertedDown.y < -0.05, 'live toggle on: ArrowDown still pitches nose DOWN');
+      const invertedS = holdKey(liveShip, 's', 'KeyS', 40);
+      assert.ok(invertedS.y > 0.05, 'live toggle on: S pitches nose UP');
+
+      liveShip.setInvertWSPitch(false);
+      assert.equal(liveShip.getInvertWSPitch(), false);
+      const restoredW = holdKey(liveShip, 'w', 'KeyW', 15);
+      assert.ok(restoredW.y > invertedS.y + 0.05, 'live toggle off: W pitches nose UP again');
+      const restoredS = holdKey(liveShip, 's', 'KeyS', 55);
+      assert.ok(restoredS.y < -0.05, 'live toggle off: S pitches nose DOWN again');
+    } finally {
+      liveShip.dispose();
+    }
+  }
+
+  // 13. R5 — Seed-based planet radius variety (deterministic globe scale within framing bounds)
+  {
+    assert.equal(GLOBE_RADIUS_MIN, 0.66, 'GLOBE_RADIUS_MIN matches calibrated minimum radius');
+    assert.equal(GLOBE_RADIUS_MAX, 1.06, 'GLOBE_RADIUS_MAX matches calibrated maximum radius');
+    assert.ok(GLOBE_RADIUS_MAX * 1.055 < 1.32, 'Max atmosphere radius stays safely below camera framing radius 1.32');
+
+    for (const seed of [0, 42, 1337, 0xffffffff, -1]) {
+      const r1 = getWorldGlobeRadius(seed);
+      const r2 = getWorldGlobeRadius(seed);
+      assert.equal(r1, r2, `getWorldGlobeRadius(${seed}) is deterministic across repeated calls`);
+      assert.ok(Number.isFinite(r1) && r1 >= GLOBE_RADIUS_MIN && r1 <= GLOBE_RADIUS_MAX, `getWorldGlobeRadius(${seed}) stays in bounds`);
+    }
+    assert.equal(getWorldGlobeRadius(-1), getWorldGlobeRadius(0xffffffff), 'Normalized uint32 seeds match');
+
+    const radii: number[] = [];
+    for (let seed = 0; seed < 200; seed++) {
+      const r = getWorldGlobeRadius(seed);
+      assert.ok(Number.isFinite(r), `Seed ${seed} radius must be finite`);
+      assert.ok(r >= GLOBE_RADIUS_MIN && r <= GLOBE_RADIUS_MAX, `Seed ${seed} radius must lie in [GLOBE_RADIUS_MIN, GLOBE_RADIUS_MAX]`);
+      radii.push(r);
+    }
+    const minRadius = Math.min(...radii);
+    const maxRadius = Math.max(...radii);
+    const uniqueRadii = new Set(radii);
+    assert.ok(uniqueRadii.size >= 180, `200 seeds yield distinct radii (got ${uniqueRadii.size})`);
+    assert.ok(maxRadius - minRadius >= 0.30, `200 seeds span >= 0.30 radius range (got ${(maxRadius - minRadius).toFixed(4)})`);
+
+    // createWorld(seed) remains deterministic and unaffected by getWorldGlobeRadius(seed)
+    for (const seed of [0, 42, 1337, 0xffffffff]) {
+      const worldBefore = createWorld(seed);
+      const r = getWorldGlobeRadius(seed);
+      getWorldGlobeRadius(seed ^ 0x12345678);
+      const worldAfter = createWorld(seed);
+      assert.deepEqual(worldAfter, worldBefore, `createWorld(${seed}) is independent of getWorldGlobeRadius`);
+      assert.equal(getWorldGlobeRadius(seed), r, 'createWorld does not perturb getWorldGlobeRadius');
+      assert.ok(!('globeRadius' in worldAfter), 'WorldProfile schema remains independent of UI globe radius');
+    }
   }
 
   console.log('PASS locked design & economy decision invariants (TDD guardrail suite)');

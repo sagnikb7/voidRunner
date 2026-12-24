@@ -4,7 +4,7 @@ import { FlightRecord, TelemetrySample } from './engine/FlightRecord';
 import { FlightReportCharts, getOutcomeMeta } from './components/FlightReportCharts';
 import { FlightHUD, FlightRadio, FlightWarning } from './components/FlightHUD';
 import { FlightSandbox } from './components/FlightSandbox';
-import { FlightEffects, EffectsControl, EffectsLevel, effectsGain } from './components/FlightEffects';
+import { FlightEffects, EffectsControl, EffectsLevel, InvertPitchControl, effectsGain } from './components/FlightEffects';
 import { GameEngine, GameStats } from './engine/GameEngine';
 import { PersistenceService, UserData, generatePilotCrest } from './engine/PersistenceService';
 import { PilotCrest } from './components/PilotCrest';
@@ -19,13 +19,13 @@ import { useFullscreen } from './components/useFullscreen';
 
 const LIVERIES = [
   { name: 'Ceramic',   skin: '#dce4ec', accentColor: '#e07a3d' },
-  { name: 'Alabaster', skin: '#e8e4da', accentColor: '#c84238' },
-  { name: 'Glacier',   skin: '#d6e3ec', accentColor: '#2c7cc4' },
-  { name: 'Titanium',  skin: '#cfd6dc', accentColor: '#d9a12b' },
-  { name: 'Nimbus',    skin: '#dde6e4', accentColor: '#24947f' },
-  { name: 'Quartz',    skin: '#e2e5ea', accentColor: '#3a5683' },
+  { name: 'Alabaster', skin: '#ede0d8', accentColor: '#c84238' },
+  { name: 'Glacier',   skin: '#cde2f2', accentColor: '#2c7cc4' },
+  { name: 'Titanium',  skin: '#dcd9cc', accentColor: '#d9a12b' },
+  { name: 'Nimbus',    skin: '#cfe4df', accentColor: '#24947f' },
+  { name: 'Quartz',    skin: '#d5d9e8', accentColor: '#3a5683' },
 ];
-const INITIAL: GameStats = { health: 100, maxHealth: 100, fuel: 100, maxFuel: 100, points: 0, speed: 0, alt: 0, dist: 0, warning: '', isCrashing: false, statusMessage: '', clearance: 0, boosting: false, heading: 0, entryProgress: 0, tower: null };
+const INITIAL: GameStats = { health: 100, maxHealth: 100, fuel: 100, maxFuel: 100, points: 0, speed: 0, alt: 0, dist: 0, warning: '', isCrashing: false, statusMessage: '', clearance: 0, boosting: false, nos: { charge: 1, active: false, overheated: false, cooldownSeconds: 0 }, heading: 0, entryProgress: 0, tower: null };
 type Screen = 'mission' | 'hangar' | 'playing' | 'result' | 'onboarding' | 'sandbox';
 const number = (n: number) => Math.floor(n).toLocaleString();
 
@@ -47,6 +47,13 @@ export default function App() {
   const effectsRef = useRef(effects);
   effectsRef.current = effects;
   useEffect(() => { engine.current?.setEffectsIntensity(effectsGain(effects)); }, [effects]);
+  const [invertWSPitch, setInvertWSPitch] = useState<boolean>(() => PersistenceService.getInvertWSPitch());
+  const invertWSPitchRef = useRef(invertWSPitch);
+  invertWSPitchRef.current = invertWSPitch;
+  useEffect(() => {
+    PersistenceService.setInvertWSPitch(invertWSPitch);
+    engine.current?.setInvertWSPitch(invertWSPitch);
+  }, [invertWSPitch]);
   const [stats, setStats] = useState(INITIAL);
   const [musicEnabled, setMusicEnabled] = useState(true);
   const musicEnabledRef = useRef(musicEnabled);
@@ -98,7 +105,7 @@ export default function App() {
     const initialize = () => {
     if (disposed) return;
     try {
-      game = new GameEngine(flightContainer, user.upgrades, world);
+      game = new GameEngine(flightContainer, user.upgrades, world, { invertWSPitch: invertWSPitchRef.current });
       engine.current = game;
       game.setEffectsIntensity(effectsGain(effectsRef.current));
       game.onEntryComplete = () => {
@@ -237,7 +244,7 @@ export default function App() {
           <Button variant="quiet" onClick={() => setScreen('mission')}>Skip to flight deck</Button>
         </div>
       </div>
-    </main> : screen === 'sandbox' ? <FlightSandbox upgrades={user.upgrades} onExit={() => setScreen('mission')} /> : screen === 'playing' ? <main className="flight" data-boosting={stats.boosting && !stats.isCrashing} data-crashing={stats.isCrashing}>
+    </main> : screen === 'sandbox' ? <FlightSandbox upgrades={user.upgrades} invertWSPitch={invertWSPitch} onExit={() => setScreen('mission')} /> : screen === 'playing' ? <main className="flight" data-boosting={stats.boosting && !stats.isCrashing} data-crashing={stats.isCrashing}>
       <div className="flight-canvas" ref={container} />
       <div className="flight-vignette" />
       <FlightEffects stats={stats} level={effects} />
@@ -246,18 +253,45 @@ export default function App() {
         <b />
       </div>
       {!ready && <div className="flight-loading" role="status"><span className="loading-orbit" aria-hidden="true" />Preparing terrain…</div>}
-      <FlightWarning warning={stats.warning} motion={effects !== 'off'} />
+      <FlightWarning warning={stats.warning} stats={stats} motion={effects !== 'off'} />
       <FlightHUD stats={stats} fuelEnabled={CONFIG.fuel.enabled} track={radioTrack} musicEnabled={musicEnabled} onToggleMusic={() => setMusicEnabled(value => !value)} fullscreenActive={fullscreenActive} fullscreenSupported={fullscreenSupported} />
       {paused && <Modal title="Flight paused" onClose={() => pause(false)}>
-        <p className="muted">{world.name} · {region} · {world.conditions.timeOfDay}</p>
-        <p className="fineprint">{(stats.dist / 1000).toFixed(2)} km flown · {number(stats.points)} credits earned · {world.code}</p>
-        <p className="fineprint">Altitude {number(stats.alt)} m · Ground clearance {number(Math.max(0, stats.clearance))} m</p>
-        <Controls />
-        <FlightRadio track={radioTrack} enabled={musicEnabled} onToggle={() => setMusicEnabled(value => !value)} className="flight-radio--paused" />
-        <EffectsControl value={effects} onChange={setEffects} />
-        <div className="dialog-actions">
-          <Button variant="primary" onClick={() => pause(false)}>Resume flight</Button>
-          <Button onClick={() => finish.current('Flight ended by pilot')}>End flight & bank credits</Button>
+        <div className="pause-layout">
+          <div className="pause-summary">
+            <div className="pause-world">
+              <span className="pause-world__name">{world.name}</span>
+              <span className="pause-world__meta muted">{region} · {world.conditions.timeOfDay} · <span className="mono">{world.code}</span></span>
+            </div>
+            <div className="pause-telemetry" aria-label="Current flight telemetry">
+              <Metric label="Distance" value={(stats.dist / 1000).toFixed(2)} unit="km" />
+              <Metric label="Credits" value={number(stats.points)} unit="cr" />
+              <Metric label="Altitude" value={number(stats.alt)} unit="m" />
+              <Metric label="Clearance" value={number(Math.max(0, stats.clearance))} unit="m" />
+            </div>
+          </div>
+          <div className="pause-grid">
+            <section className="pause-section pause-section--controls" aria-labelledby="paused-controls-heading">
+              <h3 id="paused-controls-heading" className="label pause-section__heading">Flight controls</h3>
+              <Controls invertWSPitch={invertWSPitch} />
+            </section>
+            <div className="pause-section pause-section--systems">
+              <section className="settings-group" aria-labelledby="paused-settings-heading">
+                <h3 id="paused-settings-heading" className="label settings-group__heading">Settings</h3>
+                <EffectsControl value={effects} onChange={setEffects} />
+                <InvertPitchControl value={invertWSPitch} onChange={setInvertWSPitch} />
+              </section>
+              <div className="pause-radio">
+                <FlightRadio track={radioTrack} enabled={musicEnabled} onToggle={() => setMusicEnabled(value => !value)} className="flight-radio--paused" />
+              </div>
+            </div>
+          </div>
+          <div className="dialog-actions pause-actions">
+            <span className="pause-hint" aria-hidden="true"><kbd>Esc</kbd> to resume</span>
+            <div className="pause-actions__buttons">
+              <Button variant="primary" onClick={() => pause(false)}>Resume flight</Button>
+              <Button onClick={() => finish.current('Flight ended by pilot')}>End flight & bank credits</Button>
+            </div>
+          </div>
         </div>
       </Modal>}
     </main> : <div className={'app-shell app-shell--workspace'}>
@@ -420,8 +454,12 @@ export default function App() {
     </div>}
     {manual && <Modal title="Flight manual" onClose={() => setManual(false)}>
       <p className="muted">The aircraft advances automatically. Bank to turn and use pitch to follow the terrain.</p>
-      <Controls />
-      <EffectsControl value={effects} onChange={setEffects} />
+      <Controls invertWSPitch={invertWSPitch} />
+      <section className="settings-group" aria-labelledby="manual-settings-heading">
+        <h3 id="manual-settings-heading" className="label settings-group__heading">Settings</h3>
+        <EffectsControl value={effects} onChange={setEffects} />
+        <InvertPitchControl value={invertWSPitch} onChange={setInvertWSPitch} />
+      </section>
       <p className="fineprint">Maintain ground clearance and stay below {CONFIG.altitude.warningThreshold} m altitude. Above {CONFIG.altitude.criticalThreshold} m, you have {CONFIG.altitude.criticalTimeout} seconds to descend. Terrain contact ends the flight.{CONFIG.fuel.enabled && ' Fly through plasma tower beams to replenish fuel and earn credits. Low, centered passes collect more plasma.'} The flight marker shows your heading; weapons are not installed.</p>
       <div className="dialog-actions">
         <Button variant="primary" onClick={() => setManual(false)}>Understood</Button>

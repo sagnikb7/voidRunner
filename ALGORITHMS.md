@@ -1,72 +1,59 @@
-# Generation and flight algorithms
+# Generation and Flight Algorithms
 
-This guide describes the implemented rules, not future guarantees. Exact tunable values live in `src/engine/masterConfig.ts` and `src/engine/ModuleConfigs/`. Mechanics and reward formulas are also documented in [GAMEMECHANICS.md](GAMEMECHANICS.md).
+Implemented rules grounded in `src/` (exact tunables in `src/engine/masterConfig.ts` and `src/engine/ModuleConfigs/`). System overview: [GAMEMECHANICS.md](GAMEMECHANICS.md) · Locked invariants: [GAME_RULES.md](GAME_RULES.md).
 
-## Display-only motion and telemetry
+## Display-Only Motion & Telemetry
+- **HUD sampling (`FlightHUD.tsx`)**: `setInterval` at **`100 ms`** (`10 Hz`) updates rounded airspeed (`Math.round(speed)`, `1 km/h` steps); every second tick (**`200 ms` / `5 Hz`**) updates rounded altitude (`1 m` steps). Safety alerts, clearance gauge (`0–100 m`), plasma meter, and NOS capacitor always read live engine telemetry.
+- **Speed & hull buffet (`SpeedBuffet.ts`, `GameEngine.ts`)**:
+  - `speedBuffetEnvelope(speed, max, onset)` maps `speed / max` across `[onset, 1]` using smoothstep `t²(3 - 2t)` (`motion.hullBuffetOnset: 0.60`), eased via `1 - exp(-6·dt)`.
+  - Render-only airframe rattle combines multi-sine roll (`hullBuffetAmplitude: 0.028 rad`, scaled by `hullCurve = b·(0.38 + 0.62·b)` × gust pulse), pitch (`55%`), and local lateral/vertical shudder (`hullBuffetOffset: 0.24`).
+  - Render-only post-lerp camera tremor starts at `speedBuffetOnsetSpeed: 155` (`~452 km/h`) with `speedBuffetAmplitude: 0.22` units and `speedBuffetRoll: 0.0055 rad`.
+  - Both layers are restored in `finally`; physics, aim, and collision never read them. Reduced motion / Off zero them; Low scales by `effectsIntensity`.
 
-`FlightHUD.tsx` samples airspeed every 250 ms in 5 km/h steps and altitude every 500 ms in 5 m steps. These are presentation values, never inputs to flight physics or warnings. Clearance (0–100 m gauge) and plasma reserve retain current engine values; detailed clearance is available in pause. Warning text removes the rapidly changing critical-altitude countdown while preserving the engine's timeout and immediate danger state.
+## Flight Debrief (`FlightRecord.ts`)
+After each non-colliding physics substep, accumulates simulation time and traveled distance and records time-series speed/altitude samples plus peak speed, highest altitude, and tower pickups. Paused and crash-animation time are excluded (long-frame clamping means simulation time, not wall-clock). Detaches a session-only snapshot on completion; credit banking still runs through the once-only persistence transaction. No fabricated grades or historical persistence.
 
-`SpeedBuffet.ts` maps speed/top-speed from 0.85–1 through smoothstep (`t² × (3−2t)`), then eases its intensity with `1−exp(−6dt)`. Two continuous sine waves drive a maximum 0.009 rad hull roll, with pitch at 40% amplitude. This is applied only to the interpolated render pose; physical transforms are restored in `finally`. The camera target, collision sampling, aim and travel scoring never consume the vibration. Reduced motion/Off disable it; Low applies 35%. Tune `motion.hullBuffetOnset` and `motion.hullBuffetAmplitude`; the separate camera speed-buffet amplitude remains zero by default.
+## Planet Identity & Sky (`WorldProfile.ts`)
+Converts uint32 seed to 8-char uppercase hex. **Four independent XOR PRNG streams** (`randomStream`):
+1. **Geography/name (`0x7a3c`)**: Picks among **6 families** (`desert`, `ice`, `volcanic`, `mineral`, `canyon`, `tundra`), name, terrain amplitude/frequency, region scale, and celestial layout.
+2. **Sky/weather (`0x53a9d2`)**: Picks 5 times of day (`Dawn`, `Daylight`, `Golden hour`, `Twilight`, `Night`) and 3 weather modes (`Clear`, `High cloud`, `Hazy`), coordinating sun elevation/azimuth, cloud coverage/scale/offset, haze, and lighting. Night hides the sun disc and boosts stars; `LightingManager` supplies nocturnal planetlight key (`y ≥ 0.58`).
+3. **Sky style (`0x93b67f`)**: Adds **6** tint styles (`Polar blue`, `Amethyst`, `Copper veil`, `Jade haze`, `Saffron dusk`, `Cobalt veil`) plus cloud scale and ring opacity variation without altering geometry. Sky revision 4 cuts terrain fog vs. rev 3 (Clear ×0.5, High cloud ×0.75, Hazy ×1.0) and celestial haze independently.
+4. **UI globe radius (`0x4b91e7`)**: `getWorldGlobeRadius(seed)` returns `[0.66, 1.06]` for `WorldPreview` (Mission & Report), leaving `createWorld(seed)` and `HeroPlanet` untouched.
 
-## Flight debrief
+`discoverWorld()` cycles contrasting target moods (`Daylight → Night → Dawn → Twilight → Golden hour`) and tests up to 512 seeds (`seed + imul(i, 0x9e3779b9)`) for a different family and sky style, falling back to the last mood match. Explicit codes/retries call `createWorld()`. Version fields (`version: 1`, `skyRevision: 4`) are metadata only.
 
-Flight debrief values come from `FlightRecord.ts`: after each non-colliding completed physics step, accumulate simulation time and traveled distance and retain peak speed/highest altitude. Paused time and the crash animation do not count; long-frame simulation clamping means this is flight simulation time, not a wall-clock stopwatch. A successful tower collection increments pickups once. On completion, the UI receives a detached snapshot; banked credits still come from the existing once-only persistence transaction. Records are session-only, reset with a new engine, and do not add historical storage or invented performance grades.
+## Terrain Shape, Corridor, Collision & Streaming (`TerrainManager.ts`)
+1. Domain-warped region noise blends neighboring landforms (`plain`, `hills`, `ridge`), spatial rather than radial.
+2. 3-octave FBM (`0.003 × freq`, `freq × 2.1`, `amp × 0.5`, ridge fold `(1 - |n|)²`) with family shaping in `sampleLandform()` across all 6 families + `baseHeight: -45`.
+3. Deterministic craters on plain chunks (`30%` chance, 1–2/chunk, radius `20–60`, depth `8–20`, 9-chunk stencil): `depth × (1 - d²/r²)²`.
+4. **Safe departure corridor** (`terrainConfig.ts`): blends flat radial pad (`padRadius: 140`, `padBlendRadius: 280`) + `+Z` corridor (`length: 620 / blend 860`, `halfWidth: 180 / blend 320`, `floorHeight: -35`, `rippleAmplitude: 2`).
+5. **Triangle-matched height query**: `getHeight(x, z)` interpolates the exact `PlaneGeometry` triangle diagonal (matches collision, placement, and camera clamping).
+6. **Chunk streaming**: `9×9` grid (`200` m tiles, `16×16` segs), startup 9 nearest, runtime `chunksPerFrame: 2`, bounded height/crater caches, instanced family-shaped rocks (decorative). Runtime impacts call `deformImpact(x, z, 28, 12)` to carve/scorch loaded chunks and blast rocks outward.
 
-## Planet identity and sky
+*Limits*: count-limited main-thread chunk builds (no worker pipeline); no swept full-hull collision; decorative rocks do not collide.
 
-`WorldProfile.ts` converts an unsigned 32-bit seed into an eight-digit world code. Independent pseudo-random streams prevent appearance changes from accidentally reshuffling terrain and names.
+## Plasma Tower Placement
+`PlasmaPlacement.ts` runs a bounded heuristic search (max **21** candidates: `3 distance scales × up to 7 deduplicated angles`, not a full pathfinder):
+1. Project ship forward vector onto XZ plane (near-vertical falls back to world `+Z`).
+2. `reactionDistance = max(minDistance: 320, speed × 3.5)`. `targetDistance = min(maxSearchDistance: 1050, max(distance, reactionDistance))`. When fuel `< 25%`, clamps to `min(targetDistance, max(140, speed × 2.5))`.
+3. Lateral weave angle limit scales with `maxAngleOffset: 0.85`, clamped `difficulty` (`difficultyRampCount: 8` collections), `(0.45 + 0.55 × fuel) / (1 + speed / 320)`; capped to `0.25 rad` when fuel `< 25%`.
+4. Tests distance scales `[1, 0.8, 1.2]` across `[preferred, -preferred, ±0.5·limit, ±limit, 0]` (or `[0]` when `difficulty === 0`), checking pad slope (4 neighbors at `±6` units) and 10 approach stations × 3 lanes (`[-8, 0, +8]`).
+5. **Feasible**: `obstruction <= 0` (`routeClearance: 16`), `padVariation <= 5`, `climb <= 0.25`, `targetY < warningThreshold (150)`. Penalizes infeasibility (`+10000`) plus obstruction, slope, climb, altitude, angle-offset, scale, and delta-Y.
+6. Falls back to lowest-penalty finite candidate (terrain-aware, not guaranteed reachable). Passed towers `> 180` units behind heading expire early; active tower expires at `30 s` (final `6 s` amber pulse).
 
-1. The terrain/name stream selects desert, ice, volcanic or mineral geology, a name, terrain amplitude/frequency, spatial-region scale and celestial layout.
-2. The sky stream chooses dawn, daylight, golden hour, twilight or night, then clear/high-cloud/hazy weather. It coordinates sun elevation/azimuth, cloud scale/offset, haze and ambient lighting. Night has no direct sun, darker sky colors and stronger stars; cool fill preserves ridge visibility.
-3. A separate appearance stream adds polar-blue, amethyst, copper or jade tint, plus cloud/haze/ring variation. It does not change landscape geometry.
-   Sky revision 4 reduces terrain fog density by one third for clear weather, one quarter for high cloud and one fifth for hazy weather versus revision 3. Celestial extinction is also reduced independently, retaining distance cues without washing out the visible planets. Seeded geography, weather and time-of-day choices are unchanged.
-4. `discoverWorld` cycles contrasting time-of-day targets and searches up to 512 candidate seeds for a different family and sky style. If none satisfy every preference, it falls back to the last matching time-of-day candidate (or the current world if none matched). Explicit code loading and retry do not use this discovery search.
+## Tower Collection (`PlasmaRecharger.ts`)
+Sweeps previous-to-current ship segment through vertical slab `[padY, padY + 90]`, takes closest XZ point (`horizDist ≤ 15`), awards once:
+- `verticalFactor = 1 - 0.65 × (height / 90)` (`[0.35, 1.00]`)
+- `horizFactor = 1 - 0.35 × (horizDist / 15)` (`[0.65, 1.00]`)
+- `precision = verticalFactor × horizFactor`
+- `fuel = max(18, 75 × precision)` (capped at tank max)
+- `points = 250 + round(350 × precision)` (`250–600 cr`)
 
-Terrain/name generation remains version 1; sky revision is 4. Old codes keep terrain/names but receive current sky rules. Version numbers are metadata: old-generator dispatch/migration is not implemented. Conditions stay fixed during a flight. Recharge placement/effects are not a deterministic full-flight replay.
+## Flight Smoothness, Camera & Downwash
+- **Fixed-step interpolation**: `120 Hz` substeps; renders interpolate the last two poses using clock remainder, restored in `finally`.
+- **Chase camera**: Offset `[0, 6.5, -26]`, lookAt `[0, 3, 25]`, FOV `73° → 88°`; directly tracks forward travel and smooths relative offset/up.
+- **Speed particles & bursts**: Ship-local procedural soft-disc points (`2 px`, `36` count, max opacity `0.25` for speed lines; `3 px`, `200` pool for pickups).
+- **Ground-effect downwash (`GroundEffectParticles.ts`)**: Single pooled `InstancedMesh` per active particle shape, `< 22` units clearance (including dipped wingtips), two-tier bills/grit (`65%`/`35%`), bank-aware bias, NOS surge, slope-plane bounce, haze contrast lift.
 
-## Terrain shape, collision and streaming
-
-`TerrainManager.ts` uses seeded noise in world coordinates rather than per-chunk random shapes.
-
-1. Domain-warped region noise selects and smoothly blends neighboring landform types. Regions are spatial, not rings around the start point.
-2. Fractal noise supplies broad elevation and smaller detail. Family rules add dunes/plateaus, volcanic depressions or mineral terraces; world amplitude/frequency vary scale and relief.
-3. Deterministically placed craters modify height independently of render order. A radial blend creates only the safe launch clearing.
-4. Chunks sample the same world height function on a grid. Collision queries interpolate the same triangle diagonal as the visible mesh, avoiding a mismatch between smoothed mathematical height and rendered triangles.
-5. Missing chunks are prioritized by proximity and created within a per-frame count budget; distant chunks are disposed. Rocks use instancing. Height/crater caches avoid repeated expensive sampling and are bounded.
-
-Tune chunk size/resolution/render distance/build budget in `terrainConfig.ts`, and family shaping in `WorldProfile.ts`/`TerrainManager.ts`. Lower resolution preserves a more faceted look. Count-limited streaming is not a wall-clock budget: a new chunk or cache refill can still cause a main-thread hitch. There is no worker pipeline or full swept-hull collision; decorative rocks do not collide.
-
-## Plasma tower placement
-
-`PlasmaRechargerManager` requests a site only when it needs a new active tower. `PlasmaPlacement.ts` performs a bounded candidate search, not a navigation-mesh or autopilot solve.
-
-1. Project the ship's heading onto the ground plane; near-vertical headings fall back to world-forward to avoid a zero direction.
-2. Start from the first-tower distance (500), or interpolate 250–500 with normalized fuel percentage. Increase the base distance to allow at least 3.5 seconds of reaction at current world speed, capped at 650 before candidate scaling. Below 20% fuel, prefer a closer 2.5-second approach, with a 120-unit minimum.
-3. Increase possible turn angle over the first 20 collections. Reduce that range when fuel is low or speed is high. Sample a random preferred angle plus center and symmetric alternatives; deduplicate equal angles.
-4. Test three distance scales (1, 0.8, 1.2), for at most 18 candidate sites. For each, sample the ground at the pad and four neighboring points, then ten approach stations across three lanes (center and ±8 units).
-5. Prefer sites whose interpolated approach maintains 16 units of ground clearance, pad variation is no more than 5, vertical change/distance is no more than 0.25, and target altitude is below the warning threshold. Rank these by turn preference, distance preference and altitude change.
-6. If all candidates fail, return the lowest-penalty finite candidate instead of removing recharge entirely. Therefore placement is **terrain-aware, not guaranteed reachable**. If no finite candidate exists, retry on a later update. No tower meshes are built until a site is selected.
-
-Passed towers more than 180 units behind the current heading expire so a missed tower does not block the next spawn until its full 30-second lifetime. Depleted/expired towers are cleaned up by distance and a bounded retained-count rule. The optional X constraint is applied before scoring.
-
-Tune `plasmaRecharger.spawning`, `maxAngleOffset`, `difficultyRampCount` and `beamRange`. Actual world speed is supplied by GameEngine; fuel is normalized against `fuel.max`. Height samples are static and the approach is straight/interpolated, so abrupt turns, narrow ridges between samples and future moving obstacles are not solved.
-
-## Tower collection and visuals
-
-The original ground pad and upward conical beam are restored; rock clusters and recharge ribbons are not active mechanics. A faceted plinth, luminous ring, rising shader filaments and a short-range non-shadowing point light provide the visual treatment.
-
-Collection clips the previous-to-current ship segment to the beam's vertical interval (0–90 above the pad), then finds its closest horizontal point to the tower. A horizontal distance of at most 15 awards fuel once, including a fast pass between rendered frames:
-
-`fuel = 70 × (1 - 0.8 × height / 90) × (1 - 0.5 × horizontalDistance / 15)`
-
-The reward ranges from 7 at the upper outer edge to 70 at the base center, plus 500 points per tower. Fuel is capped at capacity. The pad stays behind, while its beam, ring and local light switch off. Geometry and materials are deduplicated during disposal. Decorative tower geometry does not add a separate obstacle collision system.
-
-## Flight smoothness and camera
-
-Physics advances in bounded 120 Hz substeps. Rendering interpolates the last two simulation poses using the clock remainder; collision, fuel and scoring continue reading the actual simulation state. Render-only transforms are restored after drawing.
-
-The chase camera directly follows interpolated forward travel and smooths the relative offset/orientation. Its default offset is 26 units behind and 6.5 above the ship; the hangar camera is separate. Speed particles are local to the interpolated ship transform and move with delta time. They use a procedural soft-disc texture and fixed screen-space size (2 pixels, 36 points, max opacity 0.25), so they cannot grow into large squares near the camera. Collection particles use the same soft shape at 3 pixels. Default speed buffet is disabled; exhaust, wing trails and restrained FOV change convey boost. These changes reduce visual jitter but do not eliminate device-specific GPU or terrain-streaming stalls.
-
-## Regression checks
-
-`npm test` covers deterministic worlds, time/weather variety, contrast-aware discovery, triangle-matched terrain queries, fixed-step and interpolated motion, swept one-shot tower pickup, depletion/expiry, shared-resource disposal, terrain-obstructed candidate selection, low-fuel proximity and near-vertical heading fallback. Browser shader/layout checks remain manual/isolated QA rather than a committed browser suite.
+## Regression Checks
+`npm test` verifies deterministic worlds (6 families × 5 moods), contrast-aware discovery, globe radius bounds/independence, departure corridor, `SurfaceMaterials`/`GroundEffectParticles`, `NosCapacitor`, triangle-matched terrain queries, `deformImpact`, fixed-step & interpolated motion, invert W/S pitch, swept plasma pickup/placement, `BoostSound`/`RechargeSound` lifecycles, Flight Radio lazy loading, `SandboxEngine`, and GPU disposal.

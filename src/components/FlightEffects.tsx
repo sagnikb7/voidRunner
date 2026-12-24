@@ -26,3 +26,13 @@ export function EffectsControl({ value, onChange }: { value: EffectsLevel; onCha
     {(['off', 'low', 'standard'] as const).map(level => <button type="button" className="button button--secondary" aria-pressed={value === level} key={level} onClick={() => onChange(level)}>{level[0].toUpperCase() + level.slice(1)}</button>)}
   </div></div>;
 }
+export function InvertPitchControl({ value, onChange }: { value: boolean; onChange: (enabled: boolean) => void }) {
+  return <div className="effects-control" role="group" aria-label="Invert W/S pitch">
+    <span className="label">Invert W/S pitch</span>
+    <div>
+      <button type="button" className="button button--secondary" aria-pressed={!value} onClick={() => onChange(false)}>Standard</button>
+      <button type="button" className="button button--secondary" aria-pressed={value} onClick={() => onChange(true)}>Inverted</button>
+    </div>
+    <span className="settings-hint">{value ? 'S pulls up · W pushes down · Arrows unchanged' : 'W pulls up · S pushes down · Arrows unchanged'}</span>
+  </div>;
+}

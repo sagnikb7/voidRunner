@@ -21,6 +21,20 @@ const terrainConfig = {
   baseHeight: -45, // global height offset (shifts entire terrain down)
   groupYOffset: -50, // Y position of chunk groups (visual offset)
 
+  // ── Safe departure corridor ────────────────────────────────────────────────
+  // Keeps the launch pad and forward +Z runway clear past the 3.6 s preflight
+  // cloud-break drop (~292 m at 81 m/s) so players always get ~3.5–4 s to react.
+  departure: {
+    padRadius: 140,
+    padBlendRadius: 280,
+    corridorLength: 620,
+    corridorBlendLength: 860,
+    corridorHalfWidth: 180,
+    corridorBlendWidth: 320,
+    floorHeight: -35,
+    rippleAmplitude: 2,
+  },
+
   // ── Noise parameters ────────────────────────────────────────────────────────
   // Per terrain type — each biome uses a different noise profile.
   // freq:   noise frequency  (lower = broader features)

@@ -8,6 +8,7 @@ import { createNoise2D } from 'simplex-noise';
 import { CONFIG } from './constants';
 import { createWorld, WorldProfile } from './WorldProfile';
 import { randomStream } from './Simulation';
+import { resolveTerrainSurfaceMaterial, SurfaceMaterialId } from './SurfaceMaterials';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -28,6 +29,13 @@ interface Crater {
   z: number;      // world-space Z
   radius: number; // radius of the bowl
   depth: number;  // depth at the center
+}
+
+export interface SurfaceSample {
+  /** World-space surface Y (including terrain groupYOffset). */
+  height: number;
+  materialId: SurfaceMaterialId;
+  color: THREE.Color;
 }
 
 // ─── TerrainManager ──────────────────────────────────────────────────────────
@@ -229,6 +237,37 @@ export class TerrainManager {
     return { idx, transition: THREE.MathUtils.smoothstep(field - idx, 0.25, 0.75) };
   }
 
+  /**
+   * Returns surface height (world-space), material preset ID, and sampled terrain color at (x, z).
+   * Future liquid volumes (water, sulfur pools, lava) can override here when poolY > terrainY.
+   */
+  public getSurfaceAt(x: number, z: number, outColor = new THREE.Color()): SurfaceSample {
+    const rawHeight = this.getHeight(x, z);
+    const { idx, transition } = this.getRegionAt(x, z);
+    const palette = this.world.terrain.colors;
+    const nextColor = this.rockTint;
+    outColor.set(palette[idx % palette.length]).lerp(nextColor.set(palette[(idx + 1) % palette.length]), transition);
+    const elevation = THREE.MathUtils.clamp((rawHeight + 100) / 200, 0, 1);
+    outColor.multiplyScalar(0.65 + elevation * 0.4 + this.noise2D(x * 0.015, z * 0.015) * 0.06);
+    const formIndex = Math.min(this.world.terrain.forms.length - 1, idx + (transition > 0.5 ? 1 : 0));
+    const materialId = resolveTerrainSurfaceMaterial(this.world.kind, this.world.terrain.forms[formIndex]);
+    return {
+      height: rawHeight + CONFIG.terrain.groupYOffset,
+      materialId,
+      color: outColor,
+    };
+  }
+
+  private getDepartureBlend(x: number, z: number): number {
+    const dep = CONFIG.terrain.departure;
+    const padBlend = THREE.MathUtils.smoothstep(Math.hypot(x, z), dep.padRadius, dep.padBlendRadius);
+    const backBlend = z < 0 ? THREE.MathUtils.smoothstep(-z, 0, dep.corridorBlendLength - dep.corridorLength) : 0;
+    const forwardBlend = THREE.MathUtils.smoothstep(z, dep.corridorLength, dep.corridorBlendLength);
+    const lateralBlend = THREE.MathUtils.smoothstep(Math.abs(x), dep.corridorHalfWidth, dep.corridorBlendWidth);
+    const corridorBlend = Math.max(backBlend, forwardBlend, lateralBlend);
+    return Math.min(padBlend, corridorBlend);
+  }
+
   private sampleHeight(x: number, z: number): number {
     const key = x + ',' + z;
     const cached = this.heightCache.get(key);
@@ -237,9 +276,10 @@ export class TerrainManager {
     const h1 = this.sampleLandform(x, z, idx), h2 = this.sampleLandform(x, z, idx + 1);
     const broad = this.regionNoise(x * 0.0009, z * 0.0009) * 16;
     let height = THREE.MathUtils.lerp(h1, h2, transition) + broad - this.getCraterDepression(x, z);
-    // Only the launch clearing is radial; geographic regions are spatial everywhere.
-    const clearing = THREE.MathUtils.smoothstep(Math.hypot(x, z), 90, 260);
-    height = THREE.MathUtils.lerp(-35 + this.noise2D(x * 0.005, z * 0.005) * 2, height, clearing);
+    // Keep the launch pad and forward +Z departure corridor flat past the cloud-break drop.
+    const dep = CONFIG.terrain.departure;
+    const clearing = this.getDepartureBlend(x, z);
+    height = THREE.MathUtils.lerp(dep.floorHeight + this.noise2D(x * 0.005, z * 0.005) * dep.rippleAmplitude, height, clearing);
     if (this.heightCache.size > 16000) this.heightCache.clear();
     this.heightCache.set(key, height);
     return height;
@@ -591,7 +631,8 @@ export class TerrainManager {
   private advanceBiomeTransition(playerPos: THREE.Vector3) {
     const region = this.getRegionAt(playerPos.x, playerPos.z);
     // Hysteresis avoids announcements flickering while skimming a region boundary.
-    const idx = Math.hypot(playerPos.x, playerPos.z) < 260 ? -2
+    const inDeparture = this.getDepartureBlend(playerPos.x, playerPos.z) < 0.85;
+    const idx = inDeparture ? -2
       : region.idx + (region.transition > 0.6 ? 1 : region.transition < 0.4 ? 0 : this.currentRegion === region.idx + 1 ? 1 : 0);
     if (idx !== this.currentRegion) {
       this.currentRegion = idx;
