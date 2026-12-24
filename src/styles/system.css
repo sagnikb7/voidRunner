@@ -55,6 +55,11 @@ input[aria-invalid="true"] { border-color: var(--danger); }
 .brand { display: inline-flex; align-items: center; gap: 11px; color: var(--text); text-transform: uppercase; flex-shrink: 0; }
 .brand svg { display: block; color: var(--accent); flex-shrink: 0; }
 .brand__title { display: block; font: 700 15px/1 var(--font); letter-spacing: .18em; margin-right: -.18em; transform: translateY(1px); white-space: nowrap; }
+.desktop-entry { display: grid; place-items: center; min-height: 100svh; padding: clamp(20px, 6vw, 48px); background: var(--workspace-background); }
+.desktop-entry__notice { display: grid; justify-items: start; gap: 14px; max-width: 470px; padding: clamp(20px, 5vw, 32px); background: var(--surface); }
+.desktop-entry__notice .brand { margin-bottom: 10px; }
+.desktop-entry__notice h1 { font-size: clamp(27px, 5vw, 36px); text-wrap: balance; }
+.desktop-entry__notice p:not(.muted) { color: var(--muted); }
 .app-shell { min-height: 100svh; display: flex; flex-direction: column; background: var(--workspace-background); }
 .app-header { height: 92px; display: flex; align-items: center; gap: 60px; padding: 0 max(32px, calc((100vw - 1248px) / 2)); background: linear-gradient(#0a1018a6, #0a101800); }
 .app-header nav { display: flex; gap: 8px; }

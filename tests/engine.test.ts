@@ -24,6 +24,7 @@ import { SandboxTutorial, SANDBOX_STEPS } from '../src/engine/SandboxTutorial';
 import { SURFACE_MATERIALS, resolveTerrainSurfaceMaterial } from '../src/engine/SurfaceMaterials';
 import { GroundEffectParticles } from '../src/engine/GroundEffectParticles';
 import { NosCapacitor } from '../src/engine/NosCapacitor';
+import { supportsDesktopPlay } from '../src/components/DesktopEntry';
 
 const flightRecord = new FlightRecord();
 flightRecord.advance(.5, 20, 360, 25);
@@ -433,6 +434,9 @@ for (const hz of [30, 60, 90, 144]) {
 }
 
 // ── Locked Design & Economy Decision Invariants (TDD Guardrail Suite) ────────
+assert.equal(supportsDesktopPlay(899, false), false, 'Narrow windows show the desktop notice');
+assert.equal(supportsDesktopPlay(900, false), true, 'The desktop game opens at 900 CSS pixels');
+assert.equal(supportsDesktopPlay(1280, true), false, 'Wide touch-only devices still show the desktop notice');
 // Prevents accidental regressions of explicit user decisions across future sessions.
 {
   // 1. Tactical NOS plasma economy: NOS must burn significantly faster per km than cruising

@@ -12,6 +12,7 @@ Every agent working in VoidRunner must follow these rules:
 3. **TDD & verification**: Run `npm run verify` (`npm test && npm run build && git diff --check`) after every code change. When locking a new invariant, add an assertion to **Locked Design & Economy Decision Invariants** in `tests/engine.test.ts` and update `GAME_RULES.md` / `GAMEMECHANICS.md`.
 4. **Prove visual changes in the browser**: Verify lighting, shader, material, HUD, or layout edits live at `http://127.0.0.1:7070/` (before/after screenshots where applicable, zero WebGL/console errors).
 5. **Experiments stay isolated**: Prototype speculative ideas on `experiment/<name>` with self-contained modules so they can be kept or discarded cleanly.
+6. **Desktop-only game and QA**: VoidRunner is for laptops and desktops with keyboard controls. Visits below 900 CSS pixels wide or on touch-only devices show the desktop notice. For gameplay, HUD, and game UI work, use desktop viewports only. Skip mobile emulation, screenshots, responsive polish, and regression sweeps unless explicitly asked or changing the desktop notice itself.
 
 ## Summonable Studio Roles (Skills)
 Activate the matching skill in `.agents/skills/` automatically or when summoned by name:

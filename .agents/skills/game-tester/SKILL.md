@@ -15,7 +15,8 @@ You are the **Game Tester & TDD Engineer** for VoidRunner. Nothing ships until i
 - When a new gameplay rule, economy constant, audio lifecycle, or bug fix is introduced, add a deterministic assertion to `tests/engine.test.ts` (under the **Locked Design & Economy Decision Invariants** block for permanent product rules) so regressions fail immediately.
 
 ## Live Browser QA Checklist (`http://127.0.0.1:7070/`)
-Verify in a live browser (using the available browser subagent, Playwright, Chrome DevTools MCP, or headless Chrome) at `1280×720` (and narrow mobile widths when touching layout):
+Verify in a live browser (using the available browser subagent, Playwright, Chrome DevTools MCP, or headless Chrome) at `1280×720`. For a smaller supported desktop layout, use `900×640`. Skip mobile viewports, emulation, screenshots, and mobile regression checks for game and HUD changes. A narrow viewport or touch emulation is only in scope when verifying the desktop entry notice itself or when explicitly requested.
+
 1. **Homepage**: Locked non-draggable hero ship (both wingtips unclipped), slowly rotating distant `HeroPlanet`, clean `VOIDRUNNER` emblem, callsign validation.
 2. **Mission & Hangar**: World-code loading, left-aligned pilot header, Drive Efficiency tier/endurance readouts, all 6 light aerospace liveries on the 3D craft.
 3. **Active Flight**: Calibrated HUD airspeed, subtle `NOS` indicator on `Shift`, rotating `N/E/S/W` compass radar, plasma pickup glow/chime, and zero console/WebGL errors across `00000008` (Daylight), `00000005` (Golden hour), and `00000003` (Night).
