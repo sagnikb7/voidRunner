@@ -65,7 +65,7 @@ All cards, buttons, preview controls, dialogs, and HUD panels are **square (`0 p
 - **UI motion**: Screen/form entry `220 ms` fade + `4 px` travel; dialogs `160 ms`; controls `150–160 ms`. Never animate live telemetry or loop decorative cards. Reduced motion disables all CSS animations/transitions and preview auto motion.
 
 ## 5. Responsive, Accessibility & Extension Rules
-- **Desktop entry**: The game targets laptops and desktops with keyboards. At entry, widths below `900` CSS pixels and touch-only browsers show a branded notice with no gameplay controls. At `>= 900 × 640 px`, Mission/Hangar/Report fit `100dvh` (max width `1880 px`) with flexing previews and visible actions. Supported shorter windows can scroll. Run game UI and HUD checks at desktop sizes only.
+- **Desktop entry**: The game targets laptops and desktops with keyboards. At entry, widths below `900` CSS pixels and touch-only browsers show a branded notice with no gameplay controls. At `>= 900 × 640 px`, Mission/Hangar/Report fit `100dvh` (max width `1880 px`) with flexing previews and visible actions. Supported shorter windows can scroll. All browser layout checks use desktop viewports unless the user explicitly requests mobile testing.
 - **Accessibility**: Visible focus, native semantics, text explanations for disabled actions, no continuous screen-reader spam on fast telemetry.
 - **Combat extensions**: Keep propulsion, cosmetics, and future weapons separate. Reuse upgrade panel grammar with real heat/fire-rate/projectile stats; reserve amber for heat/warnings with shape+text; add hit feedback to reticle only once firing exists. Never show fake locks, enemies, or weapon-ready labels.
 
